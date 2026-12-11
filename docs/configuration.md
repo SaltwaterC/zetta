@@ -255,13 +255,21 @@ classical: age X25519, SSH keys, and `github:USER`, which stands for that
 account's SSH keys. Scrollback written to disk, and the session keys automatic
 protection seals, can be copied today and decrypted once a large enough
 quantum computer exists. An ML-KEM-768/X25519 recipient is a hybrid that holds
-as long as either half does. Make one with `age-keygen` from age 1.3.0 or
-later, and point `identity` at the file it writes:
+as long as either half does. Make one with `zetta mux keygen` (or `zmux
+keygen`, the same command), and point `identity` at the file it writes:
 
 ```sh
-age-keygen -pq -o ~/.config/zetta/age-identity.txt
-age-keygen -y ~/.config/zetta/age-identity.txt   # its age1pq1... recipient
+zetta mux keygen --output ~/.config/zetta/age-identity.txt   # prints its age1pq1... recipient
 ```
+
+It creates the file, and any missing directories above it, private to you
+(mode `0600` on Unix; on Windows, readable by your account and SYSTEM only).
+It refuses to replace an existing file, because records sealed to the old
+identity could then no longer be read. The key itself is never printed; the
+recipient is, and is also kept in a `# public key:` comment in the file. The
+file is the one `age-keygen -pq` from age 1.3.0 or later writes, so either
+tool's identity works with Zetta and with `age`, and `age-keygen -y FILE`
+reads the recipient back out of either.
 
 ```json
 "persistence": {

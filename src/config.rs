@@ -149,7 +149,7 @@ pub struct SessionsConfig {
 #[cfg(feature = "session-persistence")]
 pub(crate) const CLASSICAL_RECIPIENTS_WARNING: &str = "Background sessions are sealed to classical \
      recipients only (age X25519, SSH or github:), so a copy taken now could be decrypted by a \
-     future quantum computer. Add an age1pq1 recipient (age-keygen -pq) instead.";
+     future quantum computer. Add an age1pq1 recipient (zetta mux keygen) instead.";
 
 #[cfg(feature = "session-persistence")]
 impl SessionsConfig {

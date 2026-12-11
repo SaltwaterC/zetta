@@ -376,6 +376,8 @@ const CASES: &[(&str, &[&str])] = &[
     #[cfg(feature = "zmux")]
     ("zmux stop -", &["--force", "--help"]),
     #[cfg(feature = "zmux")]
+    ("zmux keygen -", &["--help", "--output"]),
+    #[cfg(feature = "zmux")]
     ("zetta mux attach -P ", &["ssh", "zosh"]),
     // A value attached with `=`, where the parser accepts one.
     #[cfg(feature = "zmux")]

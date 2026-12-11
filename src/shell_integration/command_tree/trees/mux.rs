@@ -103,6 +103,15 @@ const MUX_RETENTION: OptionSpec = daemon_only(option(
     "Retention mode for a local daemon",
     Values::Words(&["none", "memory", "disk"]),
 ));
+const MUX_OUTPUT: OptionSpec = attached(
+    Attached::Long,
+    option(
+        "--output",
+        &["-o"],
+        "Where keygen writes the new identity",
+        Values::Files,
+    ),
+);
 const MUX_SESSION: Values = Values::Each(&[Values::Call(Helper::MuxSessionIds)]);
 /// What `share`, `unshare`, `kill` and `forget` take.
 const MUX_SCOPE_OPTIONS: &[OptionSpec] = &[MUX_JSON, MUX_SSH_TARGET, MUX_PORT, MUX_IDENTITY, HELP];
@@ -131,6 +140,7 @@ pub(super) const MUX: CommandSpec = CommandSpec {
         MUX_WORKING_DIRECTORY,
         MUX_ENV,
         MUX_RETENTION,
+        MUX_OUTPUT,
         HELP,
         MUX_VERSION,
     ],
@@ -247,6 +257,12 @@ pub(super) const MUX: CommandSpec = CommandSpec {
             options: MUX_SCOPE_OPTIONS,
             operands: MUX_SESSION,
             needs_daemon: true,
+            ..LEAF
+        },
+        CommandSpec {
+            name: "keygen",
+            about: "Make a post-quantum age identity for disk records",
+            options: &[MUX_OUTPUT, HELP],
             ..LEAF
         },
         CommandSpec {

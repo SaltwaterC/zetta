@@ -277,3 +277,53 @@ fn a_lone_carriage_return_in_an_error_is_escaped() {
         "remote refused\\rzmux: everything is fine"
     );
 }
+
+#[test]
+fn keygen_writes_to_a_file_it_is_given_and_never_prints_the_key() {
+    let error = run(&args(&["keygen"])).unwrap_err().to_string();
+    assert!(error.contains("requires --output PATH"), "{error}");
+    let error = run(&args(&["keygen", "--output"])).unwrap_err().to_string();
+    assert!(error.contains("--output requires a path"), "{error}");
+    let error = run(&args(&["keygen", "-o", "a", "--output=b"]))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("only be specified once"), "{error}");
+    for help in [usage(false), usage(true)] {
+        assert!(help.contains("keygen --output PATH"), "{help}");
+        assert!(help.contains("-o, --output PATH"), "{help}");
+    }
+}
+
+#[test]
+fn output_belongs_to_keygen() {
+    let error = run(&args(&["list", "--output", "identity.txt"]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("--output is only valid with keygen"),
+        "{error}"
+    );
+}
+
+#[cfg(feature = "session-persistence")]
+#[test]
+fn keygen_makes_an_identity_at_every_spelling_of_output() {
+    let directory = tempfile::tempdir().unwrap();
+    for (index, spelling) in ["--output", "-o", "--output="].into_iter().enumerate() {
+        let path = directory.path().join(format!("identity-{index}.txt"));
+        let arguments = if spelling.ends_with('=') {
+            vec![
+                OsString::from("keygen"),
+                OsString::from(format!("{spelling}{}", path.display())),
+            ]
+        } else {
+            vec![
+                OsString::from("keygen"),
+                OsString::from(spelling),
+                path.clone().into(),
+            ]
+        };
+        run(&arguments).unwrap_or_else(|error| panic!("{spelling}: {error:#}"));
+        persistence::IdentitySet::from_paths(&[path]).unwrap();
+    }
+}

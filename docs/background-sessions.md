@@ -472,8 +472,8 @@ needs the recipients rather than the on-disk records.
 
 Use a post-quantum (`age1pq1…`) recipient for either. With classical
 recipients only, what is written can be kept and decrypted later by a quantum
-computer, and Zetta warns about it; [Configuration](configuration.md) shows how
-to make one.
+computer, and Zetta warns about it. `zetta mux keygen --output PATH` makes one
+without `age` installed; [Configuration](configuration.md) has the details.
 
 
 `none` is for hosts where memory matters more than scrollback. The

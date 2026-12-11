@@ -41,6 +41,8 @@ struct MuxArguments {
     relay_secret_stdin: bool,
     relay_viewer_stdin: bool,
     create: CreateArguments,
+    /// Where `keygen` writes the identity it makes.
+    output: Option<PathBuf>,
 }
 
 /// Where a remote command goes, and how an `attach` reaches it.
@@ -93,6 +95,7 @@ const VALUE_OPTIONS: &[(&str, &[&str])] = &[
     ("--title", &["--title"]),
     ("--working-directory", &["--working-directory"]),
     ("--env", &["--env"]),
+    ("--output", &["--output", "-o"]),
 ];
 
 /// The long options that also take their value as `--option=VALUE`.
@@ -106,6 +109,7 @@ const EQUALS_OPTIONS: &[&str] = &[
     "--title",
     "--working-directory",
     "--env",
+    "--output",
 ];
 
 fn value_option(argument: &str) -> Option<&'static str> {
@@ -119,7 +123,7 @@ fn value_option(argument: &str) -> Option<&'static str> {
 fn missing_value(option: &str) -> String {
     let what = match option {
         "--retention" => "a mode",
-        "--identity" | "--layout" | "--working-directory" => "a path",
+        "--identity" | "--layout" | "--working-directory" | "--output" => "a path",
         "--ssh-target" => "a destination",
         "--protocol" => "ssh or zosh",
         "--profile" => "a name",
@@ -170,6 +174,7 @@ impl MuxArguments {
             relay_secret_stdin: false,
             relay_viewer_stdin: false,
             create: CreateArguments::default(),
+            output: None,
         }
     }
 
@@ -268,6 +273,12 @@ impl MuxArguments {
                         .is_none(),
                     "--env may not specify the same variable twice: {name}"
                 );
+            }
+            "--output" => {
+                set_once(&mut self.output, option, || {
+                    let path = non_empty(option, value, "a path")?;
+                    Ok(PathBuf::from(path))
+                })?;
             }
             other => unreachable!("{other} is not a value option"),
         }
@@ -433,7 +444,8 @@ impl MuxArguments {
             (
                 None,
                 "list" | "profiles" | "create" | "endpoint" | "proxy-mux" | "attach" | "stop"
-                | "reconnect" | "resume" | "share" | "unshare" | "kill" | "forget" | "relay-pane",
+                | "reconnect" | "resume" | "share" | "unshare" | "kill" | "forget" | "relay-pane"
+                | "keygen",
             ) => self.command = Some(argument.to_owned()),
             (Some("relay-pane"), _) if self.session.is_none() => {
                 self.session = Some(SessionArgument::parse(argument)?);
@@ -495,6 +507,10 @@ impl MuxArguments {
                 || self.command_is(&["resume", "reconnect"])
                 || (remote.target.is_some() && self.command_is(REMOTE_COMMANDS)),
             "--identity is only valid with resume, reconnect, or remote commands"
+        );
+        anyhow::ensure!(
+            self.output.is_none() || self.command_is(&["keygen"]),
+            "--output is only valid with keygen"
         );
         anyhow::ensure!(
             !self.ids_only || self.command_is(&["list"]),
@@ -608,6 +624,7 @@ impl MuxArguments {
             Some("share") => self.run_scope(true),
             Some("unshare") => self.run_scope(false),
             Some("forget") => self.run_forget(),
+            Some("keygen") => self.run_keygen(),
             Some("list") | None => self.run_list(),
             Some(unknown) => anyhow::bail!("unknown mux command {unknown:?}"),
         }
@@ -754,6 +771,39 @@ impl MuxArguments {
         {
             anyhow::bail!(
                 "resume needs the session-persistence feature, which this multiplexer \
+                 was built without"
+            )
+        }
+    }
+
+    #[cfg_attr(
+        not(feature = "session-persistence"),
+        expect(
+            unused_variables,
+            reason = "only a persistence build makes an age identity"
+        )
+    )]
+    fn run_keygen(self) -> Result<()> {
+        let output = self.output.context(
+            "keygen requires --output PATH: the identity is a private key, so it is written \
+             to a new file rather than printed",
+        )?;
+        #[cfg(feature = "session-persistence")]
+        {
+            let recipient = persistence::write_new_identity(&output)?;
+            println!("{recipient}");
+            eprintln!(
+                "Wrote a post-quantum age identity to {}. Its recipient, printed on standard \
+                 output, goes in sessions.persistence.recipients, and this file in \
+                 sessions.persistence.identity.",
+                output.display()
+            );
+            Ok(())
+        }
+        #[cfg(not(feature = "session-persistence"))]
+        {
+            anyhow::bail!(
+                "keygen needs the session-persistence feature, which this multiplexer \
                  was built without"
             )
         }

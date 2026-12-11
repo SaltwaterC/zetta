@@ -6,6 +6,27 @@ fn private_directory() -> tempfile::TempDir {
     directory
 }
 
+/// Whether the lock can be taken again once its holder has let it go.
+///
+/// `flock` belongs to the open file description, and a process another test
+/// thread is starting holds a copy of every descriptor this one has, the
+/// close-on-exec lock included, from its fork until its `exec`. A lock dropped
+/// inside that window stays held until the `exec`, so the first attempt can
+/// fail although nothing here leaked it; one that is really still held keeps
+/// failing until the deadline.
+fn is_free_again(directory: &Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if LifetimeLock::try_acquire(directory).unwrap().is_some() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn only_one_holder_at_a_time() {
     let directory = private_directory();
@@ -19,11 +40,7 @@ fn only_one_holder_at_a_time() {
     );
 
     drop(held);
-    assert!(
-        LifetimeLock::try_acquire(directory.path())
-            .unwrap()
-            .is_some()
-    );
+    assert!(is_free_again(directory.path()));
 }
 
 #[cfg(unix)]
@@ -73,11 +90,7 @@ fn a_claim_never_removes_or_binds_over_a_socket_that_answers() {
     );
     assert!(socket.exists());
     // Refusing also let go of the lock it took to look.
-    assert!(
-        LifetimeLock::try_acquire(directory.path())
-            .unwrap()
-            .is_some()
-    );
+    assert!(is_free_again(directory.path()));
 }
 
 #[test]

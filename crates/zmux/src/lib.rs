@@ -74,6 +74,10 @@ fn usage(no_mux: bool) -> String {
                 "reconnect SESSION_ID",
                 "Open a backgrounded session in a Zetta window",
             ),
+            (
+                "keygen --output PATH",
+                "Make a post-quantum age identity for disk records and\nauto_protect at PATH, and print its age1pq1 recipient. An\nexisting file is never replaced, and the key is never printed.",
+            ),
         ])
     } else {
         format_help_table([
@@ -130,6 +134,10 @@ fn usage(no_mux: bool) -> String {
                 "forget SESSION_ID",
                 "Remove a live session or stale disk record from the catalog",
             ),
+            (
+                "keygen --output PATH",
+                "Make a post-quantum age identity for disk records and\nauto_protect at PATH, and print its age1pq1 recipient. An\nexisting file is never replaced, and the key is never printed.",
+            ),
         ])
     };
     let options = if no_mux {
@@ -144,6 +152,7 @@ fn usage(no_mux: bool) -> String {
                 "OpenSSH destination for a remote list or administration command",
             ),
             ("-p, --port PORT", "SSH port for a remote command"),
+            ("-o, --output PATH", "Where keygen writes the new identity"),
             ("-h, --help", "Print help"),
             (
                 "-v, --version",
@@ -217,6 +226,7 @@ fn usage(no_mux: bool) -> String {
                 "-i, --identity PATH",
                 "Age identity file for resuming a disk record and for\nopening a session protected by your key; may be\nrepeated. Defaults to the configured identity.",
             ),
+            ("-o, --output PATH", "Where keygen writes the new identity"),
             ("-h, --help", "Print help"),
             (
                 "-v, --version",

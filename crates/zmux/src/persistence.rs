@@ -47,6 +47,7 @@ use crate::{auth::SessionSecret, catalog, protocol::BackgroundSessionSummary, se
 mod binding;
 pub use binding::BINDING_VERSION;
 mod identity;
+mod keygen;
 mod postquantum;
 mod recipients;
 
@@ -56,6 +57,7 @@ use binding::{Binding, StreamCheck};
 // every name reachable as `crate::persistence::…`, which is how the daemon,
 // the client and the CLI all refer to them.
 pub use identity::*;
+pub use keygen::*;
 pub use postquantum::*;
 pub use recipients::*;
 
