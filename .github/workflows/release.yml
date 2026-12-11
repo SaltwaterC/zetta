@@ -1,0 +1,126 @@
+# Builds the Linux release packages for a version tag, signs the manifest
+# `zetta update` reads, and creates a *draft* release holding both. Publishing
+# the draft is a manual step: until then `releases/latest` does not move, so
+# no client sees the release.
+#
+# The manifest carries an Ed25519 and an ML-DSA-87 signature, both of which
+# `zetta update` requires; `zetta-release` (crates/zetta_release) makes and
+# checks them with the code the updater verifies with.
+#
+# Needs, in the repository settings:
+#   - variable ZETTA_RELEASE_PUBLIC_KEYS: the lines `zetta-release keygen`
+#     printed, joined with commas (KEY_ID=ed25519+ml-dsa-87:BASE64,...).
+#     At least two: the build refuses fewer, or any it could not verify with.
+#     Built into every package, so an installed Zetta trusts every key in it.
+#   - environment `release`, with secret ZETTA_RELEASE_SIGNING_KEY: the key
+#     file of the one key in that list releases are signed with now. The others
+#     stay offline. Protect the environment so only this workflow on a tag can
+#     read it. See "Signing keys" in docs/installation.md for rotating.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # 22.04 sets the glibc baseline (2.35) the packages run on.
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    env:
+      ZETTA_RELEASE_PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Check the tag names the Cargo.toml version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test "${GITHUB_REF_NAME}" = "v${version}" || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
+            exit 1
+          }
+          test -n "${ZETTA_RELEASE_PUBLIC_KEYS}" || {
+            echo "::error::the ZETTA_RELEASE_PUBLIC_KEYS repository variable is not set"
+            exit 1
+          }
+
+      - name: Install the build dependencies
+        run: ./scripts/init --yes
+
+      - name: Build the package
+        run: |
+          . "$HOME/.cargo/env"
+          make package RELEASE=1 PACKAGE_TARGET=${{ matrix.target }}
+
+      - name: Check the packaged zetta starts and reports the tag's version
+        run: |
+          scratch=$(mktemp -d)
+          tar -xzf target/package/*.tar.gz -C "$scratch"
+          "$scratch/zetta.app/bin/zetta" --version | head -n 1 | grep -Fx "Zetta ${GITHUB_REF_NAME#v}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: target/package/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Its own Cargo workspace and lockfile: neither the submodules nor the
+      # application are needed to build it.
+      - name: Build the release signing tool
+        run: |
+          rustup toolchain install
+          cargo build --locked --release --manifest-path crates/zetta_release/Cargo.toml --bin zetta-release
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+
+      - name: Sign the release manifest
+        env:
+          SIGNING_KEY: ${{ secrets.ZETTA_RELEASE_SIGNING_KEY }}
+          PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+        run: |
+          umask 077
+          key_file=$(mktemp)
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SIGNING_KEY" >"$key_file"
+          version=${GITHUB_REF_NAME#v}
+          zetta_release=crates/zetta_release/target/release/zetta-release
+          "$zetta_release" sign \
+            --key "$key_file" --public-keys "$PUBLIC_KEYS" \
+            --version "$version" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --release-notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
+            --output packages/zetta-update.json packages/*.tar.gz
+          "$zetta_release" verify --public-keys "$PUBLIC_KEYS" packages/zetta-update.json
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Zetta ${GITHUB_REF_NAME#v}" --generate-notes \
+            packages/*.tar.gz packages/zetta-update.json

@@ -470,6 +470,11 @@ Protection is separate from retention: `sessions.persistence.auto_protect` seals
 a session key to the configured recipients under any of these modes, because it
 needs the recipients rather than the on-disk records.
 
+Use a post-quantum (`age1pq1…`) recipient for either. With classical
+recipients only, what is written can be kept and decrypted later by a quantum
+computer, and Zetta warns about it; [Configuration](configuration.md) shows how
+to make one.
+
 
 `none` is for hosts where memory matters more than scrollback. The
 `scrollback-buffer` feature compiles the buffer out altogether. Disk mode

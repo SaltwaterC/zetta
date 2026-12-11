@@ -76,6 +76,7 @@ ZETTA_CRATE_DIRS := \
 	crates/zetta_cli_help \
 	crates/zetta_layout \
 	crates/zetta_profiles \
+	crates/zetta_release \
 	crates/zetta_sync \
 	crates/zntfy \
 	crates/zclip \
@@ -99,6 +100,7 @@ ZETTA_TEST_CRATE_DIRS := \
 	crates/zetta_cli_help \
 	crates/zetta_layout \
 	crates/zetta_profiles \
+	crates/zetta_release \
 	crates/zetta_sync \
 	crates/zntfy \
 	crates/zclip \
@@ -273,7 +275,7 @@ WINDOWS_ZMUX_UPGRADE_ARGS := $(if $(call tool_enabled,$(ZMUX)), -UpgradeMux,)
 	can-check-linux can-check-windows can-check-macos conformance-windows \
 	validate-windows \
 	install install-binary install-capabilities check-capabilities install-assets \
-	install-user-path uninstall \
+	install-user-path uninstall package \
 	uninstall-binary uninstall-assets uninstall-user-path refresh-desktop-caches upgrade-mux clean
 
 all: fmt lint test build
@@ -1233,6 +1235,14 @@ refresh-desktop-caches:
 			gtk-update-icon-cache -f "$(PREFIX)/share/icons/hicolor"; \
 		fi; \
 	fi
+
+# A release package for `zetta update`: the user install's zetta.app
+# directory as one archive, in $(PACKAGE_DIR). Release automation runs it with
+# RELEASE=1 on a native runner per target; see scripts/package-release.sh.
+PACKAGE_DIR ?= target/package
+PACKAGE_TARGET ?= $(shell rustc -vV | sed -n 's/^host: //p')
+package: build
+	sh scripts/package-release.sh "$(BUILD_TARGET_DIR)" "$(PACKAGE_TARGET)" "$(VERSION)" "$(PACKAGE_DIR)" $(UNIX_INSTALL_BINARIES)
 
 clean:
 	$(CARGO) clean

@@ -587,6 +587,30 @@ fn parse_tftp_setcap_subcommand(arguments: &[OsString]) -> Result<StartupArgs> {
     }
 }
 
+/// `zetta update [OPTIONS]`
+pub(super) fn parse_update_subcommand(arguments: &[OsString]) -> Result<StartupArgs> {
+    #[cfg(self_update)]
+    {
+        if arguments
+            .iter()
+            .any(|argument| matches!(argument.to_string_lossy().as_ref(), "--help" | "-h"))
+        {
+            println!("{}", crate::auto_update::update_help());
+            std::process::exit(0);
+        }
+        Ok(StartupArgs::for_mode(StartupMode::Update(
+            crate::auto_update::parse_update_args(arguments.iter().cloned())?,
+        )))
+    }
+    #[cfg(not(self_update))]
+    {
+        let _ = arguments;
+        anyhow::bail!(
+            "zetta update does not update this platform's installation yet; install new releases the way this one was installed"
+        )
+    }
+}
+
 /// `zetta notify [cleanup] …`
 pub(super) fn parse_notify_subcommand(arguments: &[OsString]) -> Result<StartupArgs> {
     if arguments

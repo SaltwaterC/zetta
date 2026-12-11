@@ -12,8 +12,12 @@
 //! held together so that a window can seal and open without re-reading
 //! configuration or re-resolving a `github:` alias over the network on every
 //! detach.
+//!
+//! It also says, once, when what sessions are sealed to — by this or by disk
+//! retention — is classical only: [`Zetta::note_classical_recipients`].
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result};
 use zmux::{
@@ -132,6 +136,41 @@ impl SessionAutoProtect {
         // would block it on a `/dev/tty` read nobody can see.
         IdentitySet::from_supplied_passphrases(&self.identity_paths, &passphrases)
             .context("loading the identity that opens automatically protected sessions")
+    }
+}
+
+/// Whether the classical-recipients notice has been shown since the
+/// configuration last stopped sealing to classical recipients only.
+/// Process-wide, because every window applies the same configuration and one
+/// notice says it for all of them.
+static CLASSICAL_RECIPIENTS_NOTICED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this is the moment to warn: the first time `classical` holds since
+/// it last did not. So a reload that leaves a classical configuration as it was
+/// does not warn again, and one that makes it classical again does.
+fn first_time_classical(classical: bool, noticed: &AtomicBool) -> bool {
+    if classical {
+        !noticed.swap(true, Ordering::Relaxed)
+    } else {
+        noticed.store(false, Ordering::Relaxed);
+        false
+    }
+}
+
+impl crate::app::Zetta {
+    /// Warns, once, when disk retention or automatic protection seals sessions
+    /// to classical recipients only. Run when a window applies the
+    /// configuration: as it opens, and after a reload. The settings page says
+    /// the same under the recipients for as long as it holds.
+    pub(crate) fn note_classical_recipients(&mut self, cx: &mut gpui::Context<Self>) {
+        let classical = self
+            .launch_config
+            .sessions
+            .seals_to_classical_recipients_only();
+        if first_time_classical(classical, &CLASSICAL_RECIPIENTS_NOTICED) {
+            log::warn!("{}", crate::config::CLASSICAL_RECIPIENTS_WARNING);
+            self.show_notice(crate::config::CLASSICAL_RECIPIENTS_WARNING, cx);
+        }
     }
 }
 

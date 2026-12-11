@@ -110,6 +110,27 @@ impl ConfigurationForm {
                 || zmux::persistence::default_identity_path().is_some())
     }
 
+    /// Whether the recipients typed here would be the only thing sessions
+    /// are sealed to and none of them is post-quantum: what the settings page
+    /// warns about under the recipients, as they are typed rather than once
+    /// saved. Split the way saving splits the field.
+    #[cfg(feature = "session-persistence")]
+    pub fn seals_to_classical_recipients_only(&self) -> bool {
+        let recipients = self
+            .session_persistence_recipients
+            .text
+            .split(',')
+            .map(str::trim)
+            .filter(|recipient| !recipient.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        crate::config::seals_to_classical_recipients_only(
+            self.session_retention == SessionRetention::Disk,
+            self.session_persistence_auto_protect && self.session_auto_protect_is_offered(),
+            &recipients,
+        )
+    }
+
     pub fn load(path: &Path, config: &Config) -> Result<Self> {
         Self::from_value(read_json_or(path, json!({}))?, config)
     }

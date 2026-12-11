@@ -169,6 +169,9 @@ fn usage_lines() -> Vec<&'static str> {
     if cfg!(feature = "clipboard") {
         usage.extend(["zetta copy [OPTIONS]", "zetta paste [OPTIONS]"]);
     }
+    if cfg!(self_update) {
+        usage.push("zetta update [OPTIONS]");
+    }
     usage
 }
 
@@ -238,6 +241,12 @@ fn command_rows() -> Vec<(&'static str, &'static str)> {
             ("copy", "Copy standard input to the clipboard"),
             ("paste", "Print the clipboard's contents"),
         ]);
+    }
+    if cfg!(self_update) {
+        commands.push((
+            "update",
+            "Update a release installation to the newest release",
+        ));
     }
     commands
 }

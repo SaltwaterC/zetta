@@ -244,6 +244,8 @@ fn dispatch_startup_mode(args: &StartupArgs) -> Option<Result<()>> {
         }
         #[cfg(cli_services)]
         StartupMode::CliService(command) => command.run(),
+        #[cfg(self_update)]
+        StartupMode::Update(command) => command.run(),
         #[cfg(windows)]
         StartupMode::RegisterWindowsShell(shortcut_path) => cli_modes::register_windows_shell(
             shortcut_path,

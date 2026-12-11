@@ -184,7 +184,19 @@ fn a_shell_started_after_an_upgrade_inherits_nothing_from_the_daemon() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let inherited = open_descriptors(pane.child_pid);
+    // `comm` changes at `execve`, before the dynamic loader has opened and
+    // closed the libraries `sleep` links, each as the lowest free descriptor:
+    // a busy machine can be sampled in between, holding fd 3 on libc. What it
+    // inherited stays open for as long as `sleep` runs, so wait for the
+    // loader's to go, and fail on whatever is still open at the deadline.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let inherited = loop {
+        let open = open_descriptors(pane.child_pid);
+        if open.is_empty() || Instant::now() >= deadline {
+            break open;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert!(
         inherited.is_empty(),
         "a shell started after the upgrade holds {inherited:?}"

@@ -1451,3 +1451,39 @@ fn conpty_remains_an_explicit_global_choice() {
         assert_eq!(profile.console_backend, expected, "{}", profile.name);
     }
 }
+
+#[cfg(feature = "session-persistence")]
+#[test]
+fn classical_recipients_are_warned_about_only_while_something_seals_to_them() {
+    let sessions = |retention, recipients: &[&str], auto_protect| SessionsConfig {
+        retention,
+        persistence: SessionPersistenceConfig {
+            recipients: recipients.iter().map(|&value| value.to_owned()).collect(),
+            // Explicit, so automatic protection does not depend on whether
+            // this machine has `~/.ssh/id_ed25519`.
+            identity: Some(PathBuf::from("/nonexistent/identity.txt")),
+            auto_protect,
+        },
+        ..SessionsConfig::default()
+    };
+    let classical = ["ssh-ed25519 AAAA", "github:octocat"];
+    let post_quantum = ["age1pq1example"];
+    for (config, warned) in [
+        (sessions(SessionRetention::Disk, &classical, false), true),
+        (sessions(SessionRetention::Memory, &classical, true), true),
+        (
+            sessions(SessionRetention::None, &["age1example"], true),
+            true,
+        ),
+        // Recipients nothing seals to.
+        (sessions(SessionRetention::Memory, &classical, false), false),
+        (sessions(SessionRetention::Disk, &post_quantum, true), false),
+        (sessions(SessionRetention::Disk, &[], true), false),
+    ] {
+        assert_eq!(
+            config.seals_to_classical_recipients_only(),
+            warned,
+            "{config:?}"
+        );
+    }
+}

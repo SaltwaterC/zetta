@@ -215,3 +215,18 @@ fn an_unencrypted_identity_needs_no_passphrase() {
         .unwrap();
     assert!(!auto_protect.identity_passphrase_required().unwrap());
 }
+
+#[test]
+fn classical_recipients_are_noticed_once_each_time_they_become_so() {
+    let noticed = AtomicBool::new(false);
+    // Not classical: nothing to say.
+    assert!(!first_time_classical(false, &noticed));
+    // Becoming classical says so once, whichever window applies it first, and
+    // a reload that keeps it classical does not say it again.
+    assert!(first_time_classical(true, &noticed));
+    assert!(!first_time_classical(true, &noticed));
+    assert!(!first_time_classical(true, &noticed));
+    // Fixed, then made classical again: said again.
+    assert!(!first_time_classical(false, &noticed));
+    assert!(first_time_classical(true, &noticed));
+}

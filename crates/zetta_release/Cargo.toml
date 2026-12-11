@@ -1,0 +1,56 @@
+[package]
+name = "zetta_release"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+description = "The signed release manifest `zetta update` trusts: its key list, hybrid Ed25519 + ML-DSA-87 envelope and payload, and the tool that signs it"
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+# Signs release manifests in the release workflow; not shipped in a package.
+[[bin]]
+name = "zetta-release"
+path = "src/bin/zetta-release/main.rs"
+required-features = ["manifest"]
+
+[features]
+default = ["manifest"]
+# The envelope, its signatures and the payload schema. Without it only the
+# key-list parser is built, which is what Zetta's build script links: it checks
+# ZETTA_RELEASE_PUBLIC_KEYS with the parser the updater uses, without
+# compiling aws-lc a second time for the host.
+manifest = [
+    "dep:aws-lc-rs",
+    "dep:semver",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:time",
+    "dep:url",
+    "dep:zeroize",
+]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+zetta_cli_help = { path = "../zetta_cli_help" }
+# 1.19 is the first with ML-DSA outside the `unstable` feature.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"], optional = true }
+semver = { version = "1", features = ["serde"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+time = { version = "0.3", features = ["formatting", "macros"], optional = true }
+url = { version = "2.2", optional = true }
+zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.clippy]
+manual_let_else = "deny"
+map_unwrap_or = "deny"
+redundant_closure = "deny"
+semicolon_if_nothing_returned = "deny"
+undocumented_unsafe_blocks = "deny"

@@ -276,6 +276,8 @@ impl Zetta {
         #[cfg(feature = "session-persistence")]
         self.install_prepared_auto_protect(&prepared.auto_protect, cx);
         #[cfg(feature = "session-persistence")]
+        self.note_classical_recipients(cx);
+        #[cfg(feature = "session-persistence")]
         self.start_mux_recovery_if_needed(cx);
         self.project_detection_base = prepared.config.clone();
         self.install_reloaded_project_configs(&snapshot.project_roots, projects, cx);

@@ -241,6 +241,9 @@ rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 url = "2.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# `zetta update`'s release manifest: its hybrid Ed25519 + ML-DSA-87 signature
+# check and payload. Its aws-lc is the one rustls already links.
+zetta_release = { path = "crates/zetta_release" }
 # `blocking-api` is for zosh-server's sleep inhibitor, which takes it from the
 # server's synchronous loop.
 zbus = { version = "5.17", default-features = false, features = ["async-io", "blocking-api"] }
@@ -258,6 +261,9 @@ objc2-intents = { version = "0.3", default-features = false, features = ["INFocu
 
 [build-dependencies]
 embed-resource = "3"
+# Only the trusted-key list parser (no `manifest`, so no aws-lc for the host):
+# `build.rs` refuses a ZETTA_RELEASE_PUBLIC_KEYS the updater could not use.
+zetta_release = { path = "crates/zetta_release", default-features = false }
 
 [dev-dependencies]
 # Already in the graph through zmux; a dev-dependency here so tests can generate

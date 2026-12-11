@@ -96,3 +96,23 @@ fn row_labels_are_sentence_case_and_every_row_is_described() {
         }
     }
 }
+
+#[cfg(feature = "session-persistence")]
+#[test]
+fn only_the_recipients_row_warns_and_only_about_classical_recipients() {
+    let mut editor = editor();
+    editor.configuration.session_retention = crate::config::SessionRetention::Disk;
+    editor.configuration.session_persistence_recipients.text = "github:octocat".to_owned();
+    assert_eq!(
+        ConfigSetting::DiskRecipients.warning(&editor.configuration),
+        Some(crate::config::CLASSICAL_RECIPIENTS_WARNING)
+    );
+    for setting in [ConfigSetting::IdentityFile, ConfigSetting::SessionRetention] {
+        assert_eq!(setting.warning(&editor.configuration), None, "{setting:?}");
+    }
+    editor.configuration.session_persistence_recipients.text = "age1pq1example".to_owned();
+    assert_eq!(
+        ConfigSetting::DiskRecipients.warning(&editor.configuration),
+        None
+    );
+}

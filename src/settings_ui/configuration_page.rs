@@ -232,6 +232,25 @@ impl ConfigSetting {
     }
 }
 
+impl ConfigSetting {
+    /// A caution the row shows under its control while `form` calls for it:
+    /// something the setting permits but that the user should know the cost of.
+    /// A validation error for the row is shown instead while there is one.
+    #[cfg_attr(
+        not(feature = "session-persistence"),
+        expect(unused_variables, reason = "only the persistence recipients warn")
+    )]
+    pub(crate) fn warning(self, form: &ConfigurationForm) -> Option<&'static str> {
+        match self {
+            #[cfg(feature = "session-persistence")]
+            Self::DiskRecipients => form
+                .seals_to_classical_recipients_only()
+                .then_some(crate::config::CLASSICAL_RECIPIENTS_WARNING),
+            _ => None,
+        }
+    }
+}
+
 /// One thing the Configuration page draws, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigurationItem {

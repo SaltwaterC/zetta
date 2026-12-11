@@ -7,6 +7,27 @@
 
 use super::*;
 
+/// How an ML-KEM-768/X25519 recipient is written; every other recipient is
+/// classical.
+pub const POST_QUANTUM_RECIPIENT_PREFIX: &str = "age1pq1";
+
+/// Whether `values` name a recipient and none of them is post-quantum, so that
+/// anything encrypted to them could be read by an attacker who can break
+/// X25519, Ed25519 or RSA, as a large enough quantum computer would.
+///
+/// Decided from the configured text, without resolving a `github:` alias: an
+/// alias stands for SSH keys, which are classical. And since a set mixing the
+/// two kinds is refused when it is parsed, one post-quantum entry means the
+/// whole set is.
+pub fn recipients_are_classical(values: &[String]) -> bool {
+    let mut values = values
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .peekable();
+    values.peek().is_some() && values.all(|value| !value.starts_with(POST_QUANTUM_RECIPIENT_PREFIX))
+}
+
 /// A parsed collection of age recipients.
 pub struct RecipientSet {
     recipients: Vec<Box<dyn age::Recipient + Send + Sync>>,
@@ -35,7 +56,7 @@ impl RecipientSet {
                 !value.starts_with("github:"),
                 "github recipients must be resolved before parsing the daemon options"
             );
-            let is_pq = value.starts_with("age1pq1");
+            let is_pq = value.starts_with(POST_QUANTUM_RECIPIENT_PREFIX);
             match post_quantum {
                 Some(previous) if previous != is_pq => anyhow::bail!(
                     "post-quantum age recipients cannot be mixed with classical or SSH recipients"
@@ -95,7 +116,7 @@ impl RecipientSet {
 /// Parses one configured recipient. GitHub entries intentionally do not reach
 /// this function: resolving them is an explicit startup operation.
 pub fn parse_recipient(value: &str) -> Result<Box<dyn age::Recipient + Send + Sync>> {
-    if value.starts_with("age1pq1") {
+    if value.starts_with(POST_QUANTUM_RECIPIENT_PREFIX) {
         return Ok(Box::new(MlKem768X25519Recipient::from_str(value)?));
     }
     if value.starts_with("age1") {
@@ -168,12 +189,35 @@ fn resolve_recipient_strings_with(
     Ok(resolved)
 }
 
+/// The TLS configuration the GitHub key fetch connects with: aws-lc-rs, whose
+/// default provider offers the X25519MLKEM768 hybrid key exchange first, and
+/// the Mozilla roots `webpki-roots` carries. Built here rather than left to
+/// reqwest, whose fallback is ring and therefore classical X25519 only; zmux
+/// runs as its own process, where nothing installs a process-wide provider.
+fn github_tls_config() -> Result<rustls::ClientConfig> {
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("configuring TLS for the GitHub key fetch")?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // reqwest sets ALPN only on a config it builds itself, and this client
+    // speaks HTTP/1.1 alone (no `http2` feature).
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
 fn fetch_github_recipients(
     username: &str,
 ) -> std::result::Result<Vec<String>, RecipientResolutionError> {
     validate_github_username(username).map_err(permanent_recipient_error)?;
     let url = format!("https://github.com/{username}.keys");
+    let tls = github_tls_config().map_err(permanent_recipient_error)?;
     let client = reqwest::blocking::Client::builder()
+        .use_preconfigured_tls(tls)
         .connect_timeout(GITHUB_TIMEOUT)
         .timeout(GITHUB_TIMEOUT)
         .user_agent("zetta-zmux")

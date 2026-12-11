@@ -1,7 +1,49 @@
 # Automatic updates: proposed design
 
-Status: design only. No updater, release workflow, or installation changes
-are implemented by this document.
+Status: prototype. `zetta update` implements discovery, verification and
+activation for Linux user installs from the command line (`src/auto_update/`),
+with packaging (`make package`), manifest signing
+(`zetta-release`, in `crates/zetta_release`) and a draft-release workflow
+(`.github/workflows/release.yml`). The background check, in-window prompt,
+session-preserving restart, macOS and Windows activation, and the complete
+owned-file inventory in the manifest are not built yet. Where the prototype
+simplifies this design it is noted under "Prototype decisions" below.
+
+## Prototype decisions
+
+- **Sequence and expiry.** The manifest's sequence is its publication time in
+  Unix seconds; the updater records the sequence it installed in the new
+  generation's `.zetta-update.json` and refuses anything lower.
+- **Installation marker.** `make package` writes `.zetta-release.json` into
+  `zetta.app/`; `make install` never does. Only a marked installation is
+  updated, unless `--migrate` explicitly converts a `make install` one.
+- **Activation.** The whole `zetta.app` directory is staged beside the
+  installed one and exchanged with it in a single `renameat2(RENAME_EXCHANGE)`
+  (three renames, repaired on the next run, where a filesystem lacks it). No
+  separate journal is needed for that step: either directory name always holds
+  a complete generation. The new `bin/zetta --version` must report the
+  manifest's version, or the exchange is reversed.
+- **Restart.** None. Background sessions move to the new `zmux` through
+  `zmux --upgrade`, exactly as after `make install`; windows keep the old
+  version until reopened.
+- **Trusted keys.** A list embedded at build time from
+  `ZETTA_RELEASE_PUBLIC_KEYS`, a repository variable in the release workflow;
+  any key in it verifies a manifest. The build requires at least two distinct
+  keys, so there is always an offline spare to rotate to; the procedure is in
+  `installation.md` under "Signing keys". Builds without the variable refuse
+  to update rather than trust an unverified manifest. A manifest is signed by
+  one key, and a rotation release is signed by the spare, which every installed
+  build already trusts.
+- **Signature scheme.** Hybrid from the first release: every release key is an
+  Ed25519 key and an ML-DSA-87 (FIPS 204) key, and a manifest carries a
+  signature from each, both required. Whatever a build trusts is fixed when it
+  is compiled, so a scheme an installed build cannot verify is one it can
+  never be moved to except by reinstalling; starting hybrid means no build in
+  the field depends on Ed25519 alone. The envelope names its scheme and
+  ignores fields it does not know, which leaves room for a later scheme's
+  signature beside these two. The signer and the updater share
+  `crates/zetta_release`, so the workflow's check of what it signed is the
+  updater's.
 
 ## Recommendation
 
@@ -105,11 +147,19 @@ race with publication of another latest release:
 
 ```json
 {
+  "scheme": "ed25519+ml-dsa-87",
   "key_id": "release-1",
   "payload": "<base64 of the exact UTF-8 manifest bytes>",
-  "signature": "<base64 Ed25519 signature over the decoded payload bytes>"
+  "signature": {
+    "ed25519": "<base64 Ed25519 signature>",
+    "ml-dsa-87": "<base64 ML-DSA-87 signature>"
+  }
 }
 ```
+
+Both signatures are over the same message: the domain
+`zetta release manifest\0ed25519+ml-dsa-87\0` followed by the decoded payload
+bytes. Both must verify.
 
 The verified payload contains:
 

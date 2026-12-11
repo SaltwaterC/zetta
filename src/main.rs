@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "console")]
 
+#[cfg(self_update)]
+mod auto_update;
 mod background_sessions;
 mod cli_services;
 mod command_palette;

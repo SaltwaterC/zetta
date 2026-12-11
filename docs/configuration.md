@@ -250,6 +250,32 @@ the daemon. When this field is absent or blank, an existing
 `~/.ssh/id_ed25519` is tried as the default age identity. With disk selected
 and no recipients, no persistence files are written.
 
+**Prefer a post-quantum recipient.** Everything else on that list is
+classical: age X25519, SSH keys, and `github:USER`, which stands for that
+account's SSH keys. Scrollback written to disk, and the session keys automatic
+protection seals, can be copied today and decrypted once a large enough
+quantum computer exists. An ML-KEM-768/X25519 recipient is a hybrid that holds
+as long as either half does. Make one with `age-keygen` from age 1.3.0 or
+later, and point `identity` at the file it writes:
+
+```sh
+age-keygen -pq -o ~/.config/zetta/age-identity.txt
+age-keygen -y ~/.config/zetta/age-identity.txt   # its age1pq1... recipient
+```
+
+```json
+"persistence": {
+  "recipients": ["age1pq1..."],
+  "identity": "~/.config/zetta/age-identity.txt"
+}
+```
+
+Zetta warns when disk retention or `auto_protect` seals sessions to classical
+recipients only: once, as a notice, when that configuration takes effect, and
+for as long as it holds, under the recipients on the settings page. Recipients
+nothing seals to — memory retention without `auto_protect` — are not warned
+about.
+
 When disk retention includes a `github:USER` recipient and GitHub is temporarily
 unreachable, Zetta keeps the requested disk setting but configures the daemon
 with the configured `ring_bytes` memory budget until the lookup succeeds. This

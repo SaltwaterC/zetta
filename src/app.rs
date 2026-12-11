@@ -1035,6 +1035,8 @@ impl Zetta {
         if this.auto_protect.is_none() {
             this.refresh_auto_protect(cx);
         }
+        #[cfg(feature = "session-persistence")]
+        this.note_classical_recipients(cx);
         let mut initial_launch = Some(initial_launch.unwrap_or(TerminalLaunch::Spawn));
         this.launch_grid = initial_grid;
         if let Some(project) = initial_project {

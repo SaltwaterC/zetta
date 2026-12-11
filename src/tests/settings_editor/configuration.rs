@@ -649,3 +649,38 @@ fn an_argument_containing_a_comma_survives_a_save() {
         .unwrap();
     assert_eq!(echo["args"], json!(["-c", "echo a,b"]));
 }
+
+#[cfg(feature = "session-persistence")]
+#[test]
+fn the_form_warns_about_classical_recipients_as_they_are_typed() {
+    let config = Config::defaults(None, None);
+    let mut form =
+        ConfigurationForm::load(&settings_test_path("zetta-classical-recipients"), &config)
+            .unwrap();
+    form.session_retention = crate::config::SessionRetention::Disk;
+    for (typed, warned) in [
+        ("", false),
+        (" , ", false),
+        ("github:octocat", true),
+        ("ssh-ed25519 AAAA, age1example", true),
+        ("age1pq1example", false),
+        (" age1pq1example , ", false),
+    ] {
+        form.session_persistence_recipients.text = typed.to_owned();
+        assert_eq!(
+            form.seals_to_classical_recipients_only(),
+            warned,
+            "{typed:?}"
+        );
+    }
+
+    // Nothing seals to them under memory retention without protection.
+    form.session_persistence_recipients.text = "github:octocat".to_owned();
+    form.session_retention = crate::config::SessionRetention::Memory;
+    form.session_persistence_auto_protect = false;
+    assert!(!form.seals_to_classical_recipients_only());
+    // Automatic protection does, once it is offered: an identity is typed.
+    form.session_persistence_auto_protect = true;
+    form.session_persistence_identity.text = "/nonexistent/identity.txt".to_owned();
+    assert!(form.seals_to_classical_recipients_only());
+}

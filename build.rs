@@ -7,6 +7,8 @@ mod conpty_tools;
 
 fn main() {
     emit_cfg_aliases();
+    emit_build_target();
+    check_release_keys();
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -51,6 +53,30 @@ fn main() {
     stage_conpty_runtime();
 }
 
+/// The target triple, which `zetta update` picks its release package by.
+fn emit_build_target() {
+    if let Ok(target) = env::var("TARGET") {
+        println!("cargo::rustc-env=ZETTA_BUILD_TARGET={target}");
+    }
+}
+
+/// The release keys `zetta update` trusts (see `crates/zetta_release`): none,
+/// or at least two distinct ones, each a key of the scheme the updater
+/// verifies. Parsed with the updater's own parser, so a list it would refuse at
+/// run time, which would leave every installed copy of this build unable to
+/// update, is a build failure instead. One key alone has no spare to rotate
+/// to, so losing it would strand every installed build.
+fn check_release_keys() {
+    const KEYS: &str = "ZETTA_RELEASE_PUBLIC_KEYS";
+    println!("cargo::rerun-if-env-changed={KEYS}");
+    let Ok(spec) = env::var(KEYS) else {
+        return;
+    };
+    if let Err(error) = zetta_release::parse_release_keys(&spec) {
+        panic!("{KEYS}: {error:#}");
+    }
+}
+
 /// Collapses platform and feature predicates that are otherwise respelled at
 /// every use site into single-word `cfg` aliases. Each alias must also be
 /// declared to `rustc-check-cfg` or `cargo check` reports it as unexpected.
@@ -64,6 +90,7 @@ fn emit_cfg_aliases() {
     println!("cargo::rustc-check-cfg=cfg(notify_cleanup_enabled)");
     println!("cargo::rustc-check-cfg=cfg(tftp_setcap)");
     println!("cargo::rustc-check-cfg=cfg(ssh_clients)");
+    println!("cargo::rustc-check-cfg=cfg(self_update)");
 
     let linux_like = matches!(
         env::var("CARGO_CFG_TARGET_OS").as_deref(),
@@ -88,6 +115,12 @@ fn emit_cfg_aliases() {
         // TFTP server binds a privileged port. macOS and Windows let any user
         // bind port 69.
         println!("cargo::rustc-cfg=tftp_setcap");
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // `zetta update`: the platforms whose installation the updater knows
+        // how to replace. macOS and Windows installs need a helper outside the
+        // files being replaced, which is not built yet.
+        println!("cargo::rustc-cfg=self_update");
     }
     if feature_enabled("HTTP_SERVER") || feature_enabled("TFTP_SERVER") {
         println!("cargo::rustc-cfg=servers_enabled");

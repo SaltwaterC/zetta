@@ -143,6 +143,40 @@ pub struct SessionsConfig {
     pub remote: RemoteSessionConfig,
 }
 
+/// What Zetta says when background sessions are sealed to classical
+/// recipients only: on the settings page under the recipients, and once as a
+/// notice when such a configuration takes effect.
+#[cfg(feature = "session-persistence")]
+pub(crate) const CLASSICAL_RECIPIENTS_WARNING: &str = "Background sessions are sealed to classical \
+     recipients only (age X25519, SSH or github:), so a copy taken now could be decrypted by a \
+     future quantum computer. Add an age1pq1 recipient (age-keygen -pq) instead.";
+
+#[cfg(feature = "session-persistence")]
+impl SessionsConfig {
+    /// Whether something seals to the persistence recipients and none of them
+    /// is post-quantum. See [`seals_to_classical_recipients_only`].
+    pub fn seals_to_classical_recipients_only(&self) -> bool {
+        seals_to_classical_recipients_only(
+            self.retention == SessionRetention::Disk,
+            self.persistence.auto_protect_is_configured(),
+            &self.persistence.recipients,
+        )
+    }
+}
+
+/// Whether disk retention or automatic protection seals to `recipients`, and
+/// none of them is post-quantum. Recipients nothing seals to put nothing at
+/// risk, so they are not warned about. Shared by the loaded configuration and
+/// the settings form, which asks before anything is saved.
+#[cfg(feature = "session-persistence")]
+pub fn seals_to_classical_recipients_only(
+    disk_retention: bool,
+    auto_protect: bool,
+    recipients: &[String],
+) -> bool {
+    (disk_retention || auto_protect) && zmux::persistence::recipients_are_classical(recipients)
+}
+
 /// What a remote session defaults to when the picker opens.
 ///
 /// Only the panes are affected: finding, attaching and administering a remote

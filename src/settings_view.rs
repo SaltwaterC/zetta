@@ -125,6 +125,7 @@ impl Zetta {
             numeric: &numeric,
             opacity_slider: &opacity_slider,
             error_color: self.window_theme(cx).status().error,
+            warning_color: self.window_theme(cx).status().warning,
         };
         let content = pages::render_settings_pages(
             editor,

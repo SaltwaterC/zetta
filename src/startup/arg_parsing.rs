@@ -44,6 +44,8 @@ pub(crate) enum StartupMode {
     ProjectCommand(ProjectCommandInvocation),
     #[cfg(cli_services)]
     CliService(CliServiceCommand),
+    #[cfg(self_update)]
+    Update(crate::auto_update::UpdateCommand),
     Profile(ProfileCommand),
     PrintShellIntegration(ShellIntegration, bool),
     ConfigureCurrentShellIntegration,
@@ -186,6 +188,7 @@ use subcommands::{
     parse_http_subcommand, parse_notify_subcommand, parse_pane_subcommand, parse_paste_subcommand,
     parse_serial_subcommand, parse_shell_integration_subcommand, parse_splits_subcommand,
     parse_terminal_size_subcommand, parse_tftp_subcommand, parse_theme_subcommand,
+    parse_update_subcommand,
 };
 
 pub(crate) use subcommands::parse_attention_target;
@@ -270,6 +273,7 @@ fn parse_subcommand(arguments: &[OsString]) -> Result<Option<StartupArgs>> {
         "notify" => parse_notify_subcommand(rest)?,
         "copy" => parse_copy_subcommand(rest)?,
         "paste" => parse_paste_subcommand(rest)?,
+        "update" => parse_update_subcommand(rest)?,
         // Former spellings that now live under a parent subcommand. They are
         // rejected by name rather than falling through to the plain launch,
         // which would report them as an unknown *argument*.

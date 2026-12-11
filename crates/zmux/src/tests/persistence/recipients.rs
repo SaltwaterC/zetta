@@ -99,3 +99,44 @@ fn github_retryable_statuses_are_distinguished_from_configuration_responses() {
         assert!(!is_retryable_github_status(status), "{status}");
     }
 }
+
+#[test]
+fn github_key_fetch_offers_the_hybrid_post_quantum_key_exchange_first() {
+    let config = github_tls_config().unwrap();
+    let groups: Vec<_> = config
+        .crypto_provider()
+        .kx_groups
+        .iter()
+        .map(|group| group.name())
+        .collect();
+    assert_eq!(
+        groups.first(),
+        Some(&rustls::NamedGroup::X25519MLKEM768),
+        "{groups:?}"
+    );
+    assert_eq!(config.alpn_protocols, [b"http/1.1".to_vec()]);
+}
+
+#[test]
+fn recipients_are_classical_unless_they_are_post_quantum() {
+    let strings = |values: &[&str]| {
+        values
+            .iter()
+            .map(|&value| value.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let post_quantum = format!("{POST_QUANTUM_RECIPIENT_PREFIX}example");
+    for (values, classical) in [
+        (strings(&["age1example"]), true),
+        (strings(&["ssh-ed25519 AAAA", "github:octocat"]), true),
+        (strings(&["github:octocat"]), true),
+        (strings(&[" age1example ", ""]), true),
+        (strings(&[&post_quantum]), false),
+        (strings(&[&format!("  {post_quantum}")]), false),
+        // Nothing to encrypt to is not a classical set: nothing is written.
+        (strings(&[]), false),
+        (strings(&["", "  "]), false),
+    ] {
+        assert_eq!(recipients_are_classical(&values), classical, "{values:?}");
+    }
+}

@@ -323,6 +323,17 @@ static ZETTA: CommandSpec = CommandSpec {
         },
         #[cfg(feature = "zmux")]
         mux::MUX,
+        #[cfg(self_update)]
+        CommandSpec {
+            name: "update",
+            about: "Update to the newest release",
+            options: &[
+                switch("--check", &["-c"], "Only report whether one exists"),
+                switch("--migrate", &["-m"], "Replace a make install installation"),
+                HELP,
+            ],
+            ..LEAF
+        },
         PANE,
         PROJECT,
         CMD,

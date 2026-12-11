@@ -487,6 +487,117 @@ following from Windows if the old taskbar icon remains cached:
 wsl --shutdown
 ```
 
+## Updating a release installation
+
+On Linux, an installation made from a release package updates itself:
+
+```sh
+zetta update --check   # report whether a newer release exists
+zetta update           # download, verify and install it
+```
+
+Releases are published on
+[GitHub](https://github.com/SaltwaterC/zetta/releases). Each carries a
+`zetta-update.json` manifest signed with a release key that official builds
+embed. Each release key is a pair, Ed25519 and ML-DSA-87 (the post-quantum
+FIPS 204 scheme), and the manifest carries a signature from each half;
+`zetta update` requires both to verify before it reads anything else from the
+manifest, and checks the package it downloads against the size and SHA-256
+the manifest signs. It never installs an older release, or one older than the
+last it installed.
+
+The new version replaces `~/.local/zetta.app` in a single directory swap, so
+the links in `~/.local/bin` and the desktop entry keep working throughout. If
+the new `zetta` does not start and report the expected version, the swap is
+undone. The replaced version is kept in `~/.local/.zetta.app.previous` until
+the next update. Background sessions are handed to the new multiplexer, as
+`make install` does; open windows keep running the old version until they are
+reopened. File capabilities do not carry over to new binaries, so run
+`zetta tftp setcap` again if you use the TFTP server on port 69.
+
+`zetta update` leaves an installation made with `make install` alone, because
+it would replace your own build with the published one. To switch such an
+installation to release packages, run `zetta update --migrate` once.
+
+Builds without release signing keys, which includes every build made from
+source unless `ZETTA_RELEASE_PUBLIC_KEYS` is set when it is compiled, cannot
+verify a release and so do not offer one. macOS and Windows installations are
+not updated by `zetta update` yet.
+
+### Publishing a release
+
+`make package RELEASE=1` builds the host's release package into
+`target/package/`. `.github/workflows/release.yml` does that for each Linux
+target when a `vVERSION` tag is pushed, signs the manifest with `zetta-release`
+(`crates/zetta_release`), and creates a draft release; publishing the
+draft is what makes `zetta update` see it. The workflow's header lists the
+repository variable and secret it needs.
+
+### Signing keys
+
+Official builds trust a list of release keys, `ZETTA_RELEASE_PUBLIC_KEYS`
+(`KEY_ID=ed25519+ml-dsa-87:BASE64,...`), and accept a manifest signed by any of
+them. A key is an Ed25519 key and an ML-DSA-87 key used together, and a
+manifest verifies only if both of its signatures do: forging one takes breaking
+both schemes, so it stays safe against a quantum attacker as long as ML-DSA
+holds, and against a flaw in ML-DSA as long as Ed25519 holds. No key in the list is special: the one the release workflow holds is the
+one in use, and the rest are spares kept offline. The build refuses a list of
+fewer than two keys, or any key the updater could not verify with, so there is
+always a usable spare every installed build already trusts.
+
+Set up with two keys, made with the signing tool in `crates/zetta_release`:
+
+```sh
+cargo build --release --manifest-path crates/zetta_release/Cargo.toml
+zetta_release=crates/zetta_release/target/release/zetta-release
+"$zetta_release" keygen --key-id release-1 --out release-1.json
+"$zetta_release" keygen --key-id release-2 --out release-2.json
+```
+
+Each key file holds both private keys and is created readable by its owner
+alone. Join the two printed lines with a comma into the
+`ZETTA_RELEASE_PUBLIC_KEYS` repository variable, store the contents of
+`release-1.json` as the `ZETTA_RELEASE_SIGNING_KEY` secret, and move
+`release-2.json` to cold storage. Delete both key files from the machine they
+were made on once they are stored.
+
+To rotate, because the key in use was compromised or on a schedule:
+
+1. Make a new spare, `release-3`, offline, and put it in cold storage.
+2. Change the variable to the spare and the new key, dropping the old one:
+   `release-2=...,release-3=...`.
+3. Store `release-2.json` as `ZETTA_RELEASE_SIGNING_KEY`, then destroy
+   `release-1.json`.
+4. Tag and publish a release. It is signed with `release-2`, which every
+   installed build trusts; installing it leaves a build trusting `release-2`
+   and `release-3`, and no longer the old key.
+
+`sign` names the signing key by finding it in `--public-keys`, so a key the
+builds do not trust is refused before anything is published.
+
+What this does not do:
+
+- **A build that skipped every release since a rotation** still updates as long
+  as it trusts the key now in use. That holds across one rotation. After two,
+  the key in use is one it never saw, and it has to be reinstalled by hand.
+  Keeping more spares in the list stretches that.
+- **A compromised key stays trusted** by every build that has not yet
+  installed the release that drops it. Signing a manifest is not enough on its
+  own to push an update to those builds; an attacker would also have to
+  publish that manifest as the latest GitHub release. Rotate as soon as a
+  compromise is known all the same.
+
+To try a release before publishing it, serve its manifest and packages from
+this machine and point the updater at them:
+
+```sh
+"$zetta_release" sign --key KEY.json --public-keys "$ZETTA_RELEASE_PUBLIC_KEYS" \
+  --version VERSION --tag vVERSION --base-url http://127.0.0.1:8000 \
+  --output target/package/zetta-update.json target/package/*.tar.gz
+(cd target/package && python3 -m http.server 8000) &
+ZETTA_UPDATE_URL=http://127.0.0.1:8000/zetta-update.json zetta update --check
+```
+
 ## Next steps
 
 See [Using Zetta](usage.md) for the main controls and

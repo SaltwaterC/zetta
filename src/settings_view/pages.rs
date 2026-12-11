@@ -54,6 +54,8 @@ pub(crate) struct PageWidgets<'a> {
     pub(crate) opacity_slider: &'a dyn Fn(f32, OpacityTarget) -> AnyElement,
     /// The theme's error colour, for the validation messages pages show.
     pub(crate) error_color: Hsla,
+    /// The theme's warning colour, for a setting's [`ConfigSetting::warning`].
+    pub(crate) warning_color: Hsla,
 }
 
 pub(crate) fn render_settings_pages(
@@ -141,7 +143,7 @@ fn render_configuration_page(
                 setting.label(),
                 setting.description(),
                 setting.control(),
-                with_setting_error(
+                with_setting_message(
                     configuration_control(setting, editor, colors, handle, widgets),
                     setting,
                     editor,
@@ -218,26 +220,28 @@ fn configuration_control(
 }
 
 /// A setting's control, with why its value cannot be saved beneath it while
-/// it cannot be.
-fn with_setting_error(
+/// it cannot be, or otherwise the setting's [`ConfigSetting::warning`] while
+/// the form calls for one.
+fn with_setting_message(
     control: AnyElement,
     setting: ConfigSetting,
     editor: &SettingsEditor,
     widgets: &PageWidgets<'_>,
 ) -> AnyElement {
-    match &editor.invalid_setting {
-        Some((invalid, message)) if *invalid == setting => v_flex()
-            .gap_1()
-            .child(control)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(widgets.error_color)
-                    .child(message.clone()),
-            )
-            .into_any_element(),
-        _ => control,
-    }
+    let (message, color) = match &editor.invalid_setting {
+        Some((invalid, message)) if *invalid == setting => {
+            (SharedString::from(message.clone()), widgets.error_color)
+        }
+        _ => match setting.warning(&editor.configuration) {
+            Some(warning) => (SharedString::from(warning), widgets.warning_color),
+            None => return control,
+        },
+    };
+    v_flex()
+        .gap_1()
+        .child(control)
+        .child(div().text_xs().text_color(color).child(message))
+        .into_any_element()
 }
 
 /// The settings with an editor of their own.

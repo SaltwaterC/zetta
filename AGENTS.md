@@ -78,6 +78,13 @@ eight are not, because each is expensive or impossible to undo:
   `BackgroundPaneLayout` implement. A shared session has to rearrange
   identically for its owner and its viewers, so a layout operation belongs
   there rather than in either tree's own methods.
+- `crates/zetta_release` holds the signed release manifest `zetta update`
+  trusts — the trusted-key list, the hybrid Ed25519 + ML-DSA-87 envelope and
+  the payload checks — and the `zetta-release` tool the release workflow signs
+  with. Signer and verifier share it so the workflow's check of what it signed
+  is the updater's own. Its default `manifest` feature carries the crypto;
+  `build.rs` takes it without, to refuse a bad `ZETTA_RELEASE_PUBLIC_KEYS` with
+  the updater's parser and without building aws-lc for the host.
 - A change to a `zed/` crate is made by forking it under `crates/`, never by
   editing the submodule. Cargo resolves a dependency edge from the manifest that
   declares it, so forking a crate that other `zed/` crates depend on means
@@ -299,6 +306,7 @@ Run `cargo clippy --all-targets` for broader Rust changes when practical.
 (cd crates/zetta_cli_help && cargo test)
 (cd crates/zetta_layout && cargo test)
 (cd crates/zetta_profiles && cargo test)
+(cd crates/zetta_release && cargo test)
 (cd crates/zetta_sync && cargo test)
 (cd crates/zmux && cargo build --bin zmux && cargo test)
 (cd crates/wslx && cargo test)
