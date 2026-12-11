@@ -1,13 +1,18 @@
-//! Terminal pager for unified diff text supplied on standard input.
+//! Terminal pager for what Git pages: diffs side by side, and everything else —
+//! `blame`, `log`, `grep`, word and combined diffs — as Git coloured it.
 
 mod args;
 mod diff_document;
 mod help;
+mod hunk;
+mod input;
+mod layout;
+mod text;
 mod view;
 
 use anyhow::{Context as _, Result, bail};
 use std::ffi::OsString;
-use std::io::{self, IsTerminal as _, Read as _, Write as _};
+use std::io::{self, IsTerminal as _};
 
 /// Runs `zpager` with the supplied process arguments.
 pub fn run<I>(arguments: I) -> Result<()>
@@ -20,36 +25,25 @@ where
             Ok(())
         }
         args::ParsedArgs::Options(options) => {
-            let stdin = io::stdin();
-            if stdin.is_terminal() {
+            if io::stdin().is_terminal() {
                 bail!(
                     "expected diff text on standard input; try `git diff | zpager` or `GIT_PAGER=zpager git --paginate diff`"
                 );
             }
-
-            let mut input = Vec::new();
-            stdin
-                .lock()
-                .read_to_end(&mut input)
-                .context("failed to read diff from standard input")?;
-            if input.is_empty() {
+            if !io::stdout().is_terminal() {
+                io::copy(&mut io::stdin().lock(), &mut io::stdout().lock())
+                    .context("failed to pass diff text to standard output")?;
                 return Ok(());
             }
-
-            let stdout = io::stdout();
-            if !stdout.is_terminal() {
-                stdout
-                    .lock()
-                    .write_all(&input)
-                    .context("failed to pass diff text to standard output")?;
-                Ok(())
-            } else {
-                let document = diff_document::DiffDocument::parse(&input);
-                if document.rows.is_empty() {
-                    return Ok(());
-                }
-                view::run(document, options.color, options.columns, options.width)
-            }
+            let input = input::spawn(io::stdin())?;
+            view::run(
+                input,
+                view::ViewOptions {
+                    color: options.color,
+                    columns: options.columns,
+                    width: options.width,
+                },
+            )
         }
     }
 }

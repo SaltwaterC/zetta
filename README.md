@@ -18,10 +18,13 @@ TFTP builds ship standalone `ztftp` client and server commands. `zetta tftp`
 forwards to the sibling executable, and the **Start TFTP Server** action still
 opens a server log pane.
 
-Git builds also ship `zpager`, a full-screen side-by-side pager for Git diff
-output. Zetta's shell integration sets `GIT_PAGER=zpager` in integrated shells;
-select it for one command elsewhere with `GIT_PAGER=zpager git --paginate diff`,
-or pipe diff output to it. Set `ZPAGER_COLUMNS` or pass `zpager -c N` to choose
+Git builds also ship `zpager`, a pager for Git output that shows diffs side by
+side and everything else Git pages (`blame`, `log`, `grep`, word and combined
+diffs) full width in Git's own colours. Like `less -F`, it prints output that
+fits on one screen directly, and opens its scrollable view while Git is still
+writing anything longer. Zetta's shell integration sets `GIT_PAGER=zpager` in
+integrated shells; select it for one command elsewhere with
+`GIT_PAGER=zpager git --paginate diff`, or pipe diff output to it. Set `ZPAGER_COLUMNS` or pass `zpager -c N` to choose
 the minimum terminal width per side before the view stacks old and new lines.
 The panes expand to use available width; set `ZPAGER_WIDTH` or pass `-w N` to
 cap each pane's displayed width.

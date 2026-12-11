@@ -1,10 +1,25 @@
-//! Full-screen, read-only side-by-side diff pager and keyboard navigation.
+//! The pager's screen: the full-screen, read-only view with its keyboard
+//! navigation, and the inline print for input that fits on one screen.
+//!
+//! Git expects its pager to behave like `less -F` and get out of the way when
+//! the output is short — `git branch`, `git stash list`, a one-line diff — so
+//! the view waits until the input either ends or outgrows the screen. Short
+//! input is printed into the scrollback laid out exactly as the full-screen
+//! view would lay it out, and zpager exits without taking over the terminal.
+//!
+//! Rows are drawn positioned by column only (`MoveToColumn`), which is what
+//! lets one set of row painters serve both the full-screen frame, which places
+//! each row on its line first, and the inline print, which runs on from
+//! wherever the cursor is.
 
-use crate::diff_document::{
-    DiffDocument, DiffLine, DiffRow, FileStart, LineKind, SideBySideLine, set_line_style,
+use crate::diff_document::{DiffDocument, FileStart, LineKind, set_line_style};
+use crate::input::Input;
+use crate::layout::{
+    LayoutGeometry, LayoutMode, LineNumber, Pane, ViewCell, ViewRow, line_number_width, wrap_row,
 };
+use crate::text::{Style, StyledText, apply_style, paint, truncate};
 use anyhow::{Context as _, Result};
-use crossterm::cursor::{Hide, MoveTo, Show};
+use crossterm::cursor::{Hide, MoveTo, MoveToColumn, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::style::{
     Attribute, Color, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
@@ -15,106 +30,56 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 use std::io::{self, Write};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+use unicode_width::UnicodeWidthStr as _;
 
-pub(crate) fn run(
-    document: DiffDocument,
-    color: bool,
-    columns: usize,
-    width: Option<usize>,
-) -> Result<()> {
+const READ_ERROR: &str = "failed to read diff from standard input";
+/// How often the view looks for new rows while Git is still writing.
+const READING_POLL: Duration = Duration::from_millis(16);
+const IDLE_POLL: Duration = Duration::from_millis(250);
+/// Batches taken between two looks at the keyboard, so a fast producer
+/// cannot starve key handling.
+const BATCHES_PER_TURN: usize = 32;
+const SELECTED_BACKGROUND: Color = Color::DarkGrey;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewOptions {
+    pub(crate) color: bool,
+    pub(crate) columns: usize,
+    pub(crate) width: Option<usize>,
+}
+
+pub(crate) fn run(input: Receiver<Input>, options: ViewOptions) -> Result<()> {
+    let mut state = ViewState::new(options);
+    if !state.outgrows_one_screen(&input, terminal_size)? {
+        let (width, _) = terminal_size();
+        return state.print_inline(&mut io::stdout().lock(), width);
+    }
+
     let _terminal = TerminalGuard::enter()?;
-    let mut state = ViewState {
-        scroll: 0,
-        cursor: 0,
-        document,
-        color,
-        columns,
-        width,
-        layout_width: None,
-        layout_columns: None,
-        geometry: None,
-        rows: Vec::new(),
-        files: Vec::new(),
-        drawn_view: None,
-    };
     loop {
         let (width, height) = terminal::size().context("failed to read terminal size")?;
         state.draw(&mut io::stdout().lock(), width, height)?;
-        if !event::poll(Duration::from_millis(250)).context("failed to read terminal input")? {
-            continue;
-        }
-        let Event::Key(key) = event::read().context("failed to read terminal input")? else {
-            continue;
+        let timeout = if state.reading {
+            READING_POLL
+        } else {
+            IDLE_POLL
         };
-        if !state.handle_key(key)? {
+        if event::poll(timeout).context("failed to read terminal input")?
+            && let Event::Key(key) = event::read().context("failed to read terminal input")?
+            && !state.handle_key(key)?
+        {
             break;
         }
+        state.receive(&input)?;
     }
     Ok(())
 }
 
-#[derive(Clone, Debug)]
-struct ViewCell {
-    number: Option<LineNumber>,
-    text: String,
-    kind: LineKind,
-}
-
-#[derive(Clone, Debug)]
-enum LineNumber {
-    Single(usize),
-    OldNew { old: usize, new: usize },
-}
-
-impl LineNumber {
-    fn text(&self) -> String {
-        match self {
-            Self::Single(number) => number.to_string(),
-            Self::OldNew { old, new } => format!("{old}/{new}"),
-        }
-    }
-
-    fn display_width(&self) -> usize {
-        match self {
-            Self::Single(number) => number.to_string().len(),
-            Self::OldNew { old, new } => old.to_string().len() + new.to_string().len() + 1,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-enum ViewRow {
-    Full {
-        text: String,
-        kind: LineKind,
-    },
-    Sides {
-        old: Option<ViewCell>,
-        new: Option<ViewCell>,
-    },
-    Stacked {
-        pane: Pane,
-        cell: ViewCell,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pane {
-    Old,
-    New,
-    Shared,
-}
-
-impl Pane {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Old => "OLD",
-            Self::New => "NEW",
-            Self::Shared => "",
-        }
-    }
+fn terminal_size() -> (u16, u16) {
+    let (width, height) = terminal::size().unwrap_or((80, 24));
+    (width.max(1), height.max(1))
 }
 
 fn line_background(kind: LineKind, selected: bool) -> Option<Color> {
@@ -125,117 +90,136 @@ fn line_background(kind: LineKind, selected: bool) -> Option<Color> {
         (LineKind::Added, false) => Some(Color::DarkGreen),
         (LineKind::Removed, true) => Some(Color::Rgb { r: 64, g: 0, b: 0 }),
         (LineKind::Removed, false) => Some(Color::DarkRed),
-        (_, true) => Some(Color::DarkGrey),
+        (_, true) => Some(SELECTED_BACKGROUND),
         (_, false) => None,
     }
 }
 
+/// What a drawn frame showed; the same view is not drawn twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LayoutMode {
-    SideBySide,
-    Stacked,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct LayoutGeometry {
-    content_x: u16,
-    content_width: u16,
-    mode: LayoutMode,
-    old_x: u16,
-    old_width: u16,
-    divider_x: u16,
-    new_x: u16,
-    new_width: u16,
-    side_text_width: usize,
-    stacked_text_width: usize,
-    stacked_number_width: usize,
-    stacked_label_width: usize,
-}
-
-impl LayoutGeometry {
-    fn new(
-        width: u16,
-        columns: usize,
-        max_width: Option<usize>,
-        number_width: usize,
-        color: bool,
-    ) -> Self {
-        let width_usize = usize::from(width);
-        let maximum_side_width = width_usize.saturating_sub(1) / 2;
-        if columns > maximum_side_width {
-            let content_width = width_usize.min(max_width.unwrap_or(width_usize));
-            let content_x = (width_usize.saturating_sub(content_width)) / 2;
-            let stacked_label_width = if color { 0 } else { 4 };
-            let stacked_number_width =
-                number_width.min(content_width.saturating_sub(stacked_label_width + 2));
-            return Self {
-                content_x: u16::try_from(content_x).unwrap_or(u16::MAX),
-                content_width: u16::try_from(content_width).unwrap_or(u16::MAX),
-                mode: LayoutMode::Stacked,
-                old_x: 0,
-                old_width: 0,
-                divider_x: 0,
-                new_x: 0,
-                new_width: 0,
-                side_text_width: 0,
-                stacked_text_width: content_width
-                    .saturating_sub(stacked_label_width + stacked_number_width + 1)
-                    .max(1),
-                stacked_number_width,
-                stacked_label_width,
-            };
-        }
-
-        let panel_width = u16::try_from(maximum_side_width.min(max_width.unwrap_or(usize::MAX)))
-            .unwrap_or(u16::MAX);
-        let content_width = panel_width.saturating_mul(2).saturating_add(1);
-        let margin = width.saturating_sub(content_width) / 2;
-        let old_x = margin;
-        let divider_x = old_x.saturating_add(panel_width);
-        let new_x = divider_x.saturating_add(1);
-        let number_width = line_number_width(usize::from(panel_width));
-        Self {
-            content_x: margin,
-            content_width,
-            mode: LayoutMode::SideBySide,
-            old_x,
-            old_width: panel_width,
-            divider_x,
-            new_x,
-            new_width: panel_width,
-            side_text_width: usize::from(panel_width)
-                .saturating_sub(number_width + 1)
-                .max(1),
-            stacked_text_width: 1,
-            stacked_number_width: 0,
-            stacked_label_width: 0,
-        }
-    }
+struct DrawnView {
+    width: u16,
+    height: u16,
+    scroll: usize,
+    cursor: usize,
+    rows: usize,
+    reading: bool,
 }
 
 struct ViewState {
     document: DiffDocument,
+    options: ViewOptions,
+    /// Whether more input may still arrive.
+    reading: bool,
     scroll: usize,
     cursor: usize,
-    color: bool,
-    columns: usize,
-    width: Option<usize>,
-    layout_width: Option<u16>,
-    layout_columns: Option<usize>,
     geometry: Option<LayoutGeometry>,
     rows: Vec<ViewRow>,
     files: Vec<FileStart>,
-    // The document and display options are immutable while the pager is open.
+    /// Document rows and file starts already laid out into `rows`/`files`.
+    laid_out: usize,
+    files_laid_out: usize,
     // Polling still checks the terminal size, but idle input must emit no paint.
-    drawn_view: Option<(u16, u16, usize, usize)>,
+    drawn_view: Option<DrawnView>,
 }
 
 impl ViewState {
+    fn new(options: ViewOptions) -> Self {
+        Self {
+            document: DiffDocument::default(),
+            options,
+            reading: true,
+            scroll: 0,
+            cursor: 0,
+            geometry: None,
+            rows: Vec::new(),
+            files: Vec::new(),
+            laid_out: 0,
+            files_laid_out: 0,
+            drawn_view: None,
+        }
+    }
+
+    /// Like `less -F`: reads until the input either ends or no longer fits
+    /// above the shell prompt, and says which.
+    fn outgrows_one_screen(
+        &mut self,
+        input: &Receiver<Input>,
+        size: impl Fn() -> (u16, u16),
+    ) -> Result<bool> {
+        loop {
+            match input.recv() {
+                Ok(Input::Rows(rows)) => {
+                    self.document.append(rows);
+                    let (width, height) = size();
+                    if self.layout_row_count(width) >= usize::from(height) {
+                        return Ok(true);
+                    }
+                }
+                Ok(Input::End(result)) => {
+                    self.reading = false;
+                    result.context(READ_ERROR)?;
+                    return Ok(false);
+                }
+                Err(_) => {
+                    self.reading = false;
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    /// Takes the rows that have arrived since the last turn.
+    fn receive(&mut self, input: &Receiver<Input>) -> Result<()> {
+        for _ in 0..BATCHES_PER_TURN {
+            if !self.reading {
+                break;
+            }
+            match input.try_recv() {
+                Ok(Input::Rows(rows)) => self.document.append(rows),
+                Ok(Input::End(result)) => {
+                    self.reading = false;
+                    result.context(READ_ERROR)?;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.reading = false,
+            }
+        }
+        Ok(())
+    }
+
+    fn layout_row_count(&mut self, width: u16) -> usize {
+        self.ensure_layout(width);
+        self.rows.len()
+    }
+
+    /// Prints every row into the scrollback, as the full-screen view would
+    /// lay it out but with no title, headers or status around it.
+    fn print_inline(&mut self, output: &mut impl Write, width: u16) -> Result<()> {
+        let geometry = self.ensure_layout(width);
+        let mut text = Vec::new();
+        for row in &self.rows {
+            queue!(text, MoveToColumn(0))?;
+            self.draw_row(&mut text, row, geometry, false)?;
+            queue!(text, Print("\n"))?;
+        }
+        output.write_all(&text).context("failed to print diff")?;
+        output.flush().context("failed to print diff")?;
+        Ok(())
+    }
+
     fn draw(&mut self, output: &mut impl Write, width: u16, height: u16) -> Result<()> {
         let geometry = self.ensure_layout(width);
-        let viewport_rows = usize::from(height.saturating_sub(3));
+        let viewport_rows = self.viewport_rows(height);
         self.keep_cursor_visible(viewport_rows);
-        let view = (width, height, self.scroll, self.cursor);
+        let view = DrawnView {
+            width,
+            height,
+            scroll: self.scroll,
+            cursor: self.cursor,
+            rows: self.rows.len(),
+            reading: self.reading,
+        };
         if self.drawn_view == Some(view) {
             return Ok(());
         }
@@ -252,7 +236,9 @@ impl ViewState {
             Clear(ClearType::All)
         )?;
         self.draw_title(&mut frame, geometry)?;
-        self.draw_column_headers(&mut frame, geometry)?;
+        if self.column_headers() {
+            self.draw_column_headers(&mut frame, geometry)?;
+        }
         self.draw_viewport(&mut frame, geometry, viewport_rows)?;
         self.draw_status(&mut frame, width, height)?;
         queue!(frame, EndSynchronizedUpdate)?;
@@ -264,46 +250,57 @@ impl ViewState {
         Ok(())
     }
 
-    fn ensure_layout(&mut self, width: u16) -> LayoutGeometry {
-        if self.layout_width == Some(width)
-            && self.layout_columns == Some(self.columns)
-            && let Some(geometry) = self.geometry
-        {
-            return geometry;
-        }
+    /// Plain text has no OLD/NEW columns; its header row goes back to content.
+    fn column_headers(&self) -> bool {
+        self.document.has_side_rows()
+    }
 
+    /// The first screen row of the scrolling body: below the title, and below
+    /// the column headers when the document has columns.
+    fn body_top(&self) -> u16 {
+        if self.column_headers() { 2 } else { 1 }
+    }
+
+    /// Rows left for the body once the title, any column headers and the
+    /// status line are drawn.
+    fn viewport_rows(&self, height: u16) -> usize {
+        usize::from(height.saturating_sub(self.body_top() + 1))
+    }
+
+    /// Lays out the rows that have arrived since the last call, or all of
+    /// them again when the geometry has changed.
+    fn ensure_layout(&mut self, width: u16) -> LayoutGeometry {
         let geometry = LayoutGeometry::new(
             width,
-            self.columns,
-            self.width,
-            stacked_line_number_width(&self.document),
-            self.color,
+            self.options.columns,
+            self.options.width,
+            self.document.stacked_number_width(),
+            self.options.color,
         );
-        let mut rows = Vec::new();
-        let mut files = Vec::new();
-        let mut next_file = 0;
+        if self.geometry != Some(geometry) {
+            self.geometry = Some(geometry);
+            self.rows.clear();
+            self.files.clear();
+            self.laid_out = 0;
+            self.files_laid_out = 0;
+        }
 
-        for (index, row) in self.document.rows.iter().enumerate() {
+        while let Some(row) = self.document.rows.get(self.laid_out) {
             if let Some(file) = self
                 .document
                 .files
-                .get(next_file)
-                .filter(|file| file.row == index)
+                .get(self.files_laid_out)
+                .filter(|file| file.row == self.laid_out)
             {
-                files.push(FileStart {
-                    row: rows.len(),
+                self.files.push(FileStart {
+                    row: self.rows.len(),
                     label: file.label.clone(),
                 });
-                next_file += 1;
+                self.files_laid_out += 1;
             }
-            rows.extend(wrap_row(row, geometry));
+            self.rows.extend(wrap_row(row, geometry));
+            self.laid_out += 1;
         }
-
-        self.rows = rows;
-        self.files = files;
-        self.layout_width = Some(width);
-        self.layout_columns = Some(self.columns);
-        self.geometry = Some(geometry);
         geometry
     }
 
@@ -325,7 +322,10 @@ impl ViewState {
 
     fn draw_title(&self, output: &mut impl Write, geometry: LayoutGeometry) -> Result<()> {
         let title = self.current_file().map_or_else(
-            || format!("zpager · {} files", self.files.len()),
+            || match self.files.len() {
+                0 => "zpager".to_owned(),
+                count => format!("zpager · {count} files"),
+            },
             |(index, file)| {
                 format!(
                     "zpager · file {}/{} · {}",
@@ -335,7 +335,7 @@ impl ViewState {
                 )
             },
         );
-        if self.color {
+        if self.options.color {
             queue!(
                 output,
                 SetForegroundColor(Color::Cyan),
@@ -347,14 +347,14 @@ impl ViewState {
             MoveTo(geometry.content_x, 0),
             Print(truncate(&title, geometry.content_width))
         )?;
-        if self.color {
+        if self.options.color {
             queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
         }
         Ok(())
     }
 
     fn draw_column_headers(&self, output: &mut impl Write, geometry: LayoutGeometry) -> Result<()> {
-        if self.color {
+        if self.options.color {
             queue!(
                 output,
                 SetForegroundColor(Color::DarkGrey),
@@ -373,7 +373,7 @@ impl ViewState {
                 Print("NEW")
             )?,
             LayoutMode::Stacked => {
-                let title = if self.color {
+                let title = if self.options.color {
                     "STACKED"
                 } else {
                     "STACKED · OLD / NEW"
@@ -381,7 +381,7 @@ impl ViewState {
                 queue!(output, MoveTo(geometry.content_x, 1), Print(title))?;
             }
         }
-        if self.color {
+        if self.options.color {
             queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
         }
         Ok(())
@@ -395,110 +395,149 @@ impl ViewState {
     ) -> Result<()> {
         for viewport_row in 0..viewport_rows {
             let row_index = self.scroll + viewport_row;
-            let y = u16::try_from(viewport_row + 2).unwrap_or(u16::MAX);
+            let y = u16::try_from(viewport_row + usize::from(self.body_top())).unwrap_or(u16::MAX);
             queue!(output, MoveTo(0, y), Clear(ClearType::CurrentLine))?;
             if let Some(row) = self.rows.get(row_index) {
-                self.draw_row(output, row, geometry, y, row_index == self.cursor)?;
+                self.draw_row(output, row, geometry, row_index == self.cursor)?;
             }
         }
         Ok(())
     }
 
+    /// Draws one row on the cursor's line, positioning by column alone.
     fn draw_row(
         &self,
         output: &mut impl Write,
         row: &ViewRow,
         geometry: LayoutGeometry,
-        y: u16,
         selected: bool,
     ) -> Result<()> {
         match row {
             ViewRow::Full { text, kind } => {
-                self.draw_full_line(output, text, *kind, geometry, y, selected)
+                self.draw_full_line(output, text, *kind, geometry, selected)
             }
             ViewRow::Sides { old, new } => {
-                self.draw_side(
-                    output,
-                    geometry.old_x,
-                    y,
-                    geometry.old_width,
-                    old.as_ref(),
-                    selected,
-                )?;
-                self.draw_side(
-                    output,
-                    geometry.new_x,
-                    y,
-                    geometry.new_width,
-                    new.as_ref(),
-                    selected,
-                )?;
-                if self.color && selected {
-                    queue!(
-                        output,
-                        SetForegroundColor(Color::White),
-                        SetBackgroundColor(Color::DarkGrey)
-                    )?;
-                } else if self.color {
-                    queue!(output, SetForegroundColor(Color::DarkGrey))?;
-                } else if selected {
-                    queue!(output, SetAttribute(Attribute::Reverse))?;
-                }
-                queue!(output, MoveTo(geometry.divider_x, y), Print("│"))?;
-                if self.color || selected {
-                    queue!(output, ResetColor)?;
-                    queue!(output, SetAttribute(Attribute::Reset))?;
-                }
-                Ok(())
+                let old_side = (geometry.old_x, geometry.old_width);
+                self.draw_side(output, old_side, old.as_ref(), selected)?;
+                let new_side = (geometry.new_x, geometry.new_width);
+                self.draw_side(output, new_side, new.as_ref(), selected)?;
+                self.draw_divider(output, geometry.divider_x, selected)
             }
             ViewRow::Stacked { pane, cell } => {
-                self.draw_stacked_cell(output, geometry, y, *pane, cell, selected)
+                self.draw_stacked_cell(output, geometry, *pane, cell, selected)
             }
         }
     }
 
+    fn draw_divider(&self, output: &mut impl Write, x: u16, selected: bool) -> Result<()> {
+        if self.options.color && selected {
+            queue!(
+                output,
+                SetForegroundColor(Color::White),
+                SetBackgroundColor(SELECTED_BACKGROUND)
+            )?;
+        } else if self.options.color {
+            queue!(output, SetForegroundColor(Color::DarkGrey))?;
+        } else if selected {
+            queue!(output, SetAttribute(Attribute::Reverse))?;
+        }
+        queue!(
+            output,
+            MoveToColumn(x),
+            Print("│"),
+            ResetColor,
+            SetAttribute(Attribute::Reset)
+        )?;
+        Ok(())
+    }
+
+    /// A full-width line: Git's own colours for text, zpager's for the parts
+    /// of a diff's structure.
     fn draw_full_line(
         &self,
         output: &mut impl Write,
-        text: &str,
+        text: &StyledText,
         kind: LineKind,
         geometry: LayoutGeometry,
-        y: u16,
         selected: bool,
     ) -> Result<()> {
-        if self.color {
+        let text = text.truncate(geometry.content_width);
+        queue!(output, MoveToColumn(geometry.content_x))?;
+        if !self.options.color {
+            if selected {
+                queue!(output, SetAttribute(Attribute::Reverse))?;
+            }
+            queue!(output, Print(&text.text))?;
+        } else if kind == LineKind::Context {
+            paint(output, &text, selected.then_some(SELECTED_BACKGROUND))?;
+            if selected {
+                queue!(
+                    output,
+                    SetAttribute(Attribute::Reset),
+                    ResetColor,
+                    SetBackgroundColor(SELECTED_BACKGROUND)
+                )?;
+            }
+        } else {
             set_line_style(output, kind)?;
             if selected {
                 queue!(
                     output,
                     SetForegroundColor(Color::White),
-                    SetBackgroundColor(Color::DarkGrey),
+                    SetBackgroundColor(SELECTED_BACKGROUND),
                     SetAttribute(Attribute::Bold)
                 )?;
             }
-        } else if selected {
-            queue!(output, SetAttribute(Attribute::Reverse))?;
+            queue!(output, Print(&text.text))?;
         }
-        let text = truncate(text, geometry.content_width);
-        let padding = usize::from(geometry.content_width).saturating_sub(text.width());
+        if selected {
+            let padding = usize::from(geometry.content_width).saturating_sub(text.text.width());
+            queue!(output, Print(" ".repeat(padding)))?;
+        }
+        queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
+        Ok(())
+    }
+
+    /// Styles a side or stacked cell, and says whether it has a background
+    /// the padding has to carry to the cell's edge. Without one, nothing is
+    /// padded: the frame has cleared the line, and the scrollback should not
+    /// collect trailing spaces.
+    fn begin_cell(
+        &self,
+        output: &mut impl Write,
+        kind: LineKind,
+        moved: Option<Style>,
+        selected: bool,
+    ) -> Result<bool> {
+        if !self.options.color {
+            if selected {
+                queue!(output, SetAttribute(Attribute::Reverse))?;
+            }
+            return Ok(selected);
+        }
+        if let Some(style) = moved {
+            apply_style(output, style)?;
+            if selected {
+                queue!(output, SetBackgroundColor(SELECTED_BACKGROUND))?;
+            }
+            return Ok(selected || style.background.is_some());
+        }
+        let Some(background) = line_background(kind, selected) else {
+            return Ok(false);
+        };
         queue!(
             output,
-            MoveTo(geometry.content_x, y),
-            Print(text),
-            Print(" ".repeat(padding))
+            SetForegroundColor(Color::White),
+            SetBackgroundColor(background),
+            SetAttribute(Attribute::Bold)
         )?;
-        if self.color || selected {
-            queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
-        }
-        Ok(())
+        Ok(true)
     }
 
     fn draw_side(
         &self,
         output: &mut impl Write,
-        x: u16,
-        y: u16,
-        width: u16,
+        (x, width): (u16, u16),
         cell: Option<&ViewCell>,
         selected: bool,
     ) -> Result<()> {
@@ -507,33 +546,27 @@ impl ViewState {
         }
         let Some(cell) = cell else {
             if selected {
-                if self.color {
+                if self.options.color {
                     queue!(
                         output,
                         SetForegroundColor(Color::White),
-                        SetBackgroundColor(Color::DarkGrey)
+                        SetBackgroundColor(SELECTED_BACKGROUND)
                     )?;
                 } else {
                     queue!(output, SetAttribute(Attribute::Reverse))?;
                 }
-                queue!(output, MoveTo(x, y), Print(" ".repeat(usize::from(width))))?;
-                queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
+                queue!(
+                    output,
+                    MoveToColumn(x),
+                    Print(" ".repeat(usize::from(width))),
+                    ResetColor,
+                    SetAttribute(Attribute::Reset)
+                )?;
             }
             return Ok(());
         };
-        if self.color {
-            let background = line_background(cell.kind, selected);
-            if let Some(background) = background {
-                queue!(
-                    output,
-                    SetForegroundColor(Color::White),
-                    SetBackgroundColor(background),
-                    SetAttribute(Attribute::Bold)
-                )?;
-            }
-        } else if selected {
-            queue!(output, SetAttribute(Attribute::Reverse))?;
-        }
+        queue!(output, MoveToColumn(x))?;
+        let background = self.begin_cell(output, cell.kind, cell.moved, selected)?;
 
         let number_width = line_number_width(usize::from(width));
         let text_width = usize::from(width).saturating_sub(number_width + 1);
@@ -541,18 +574,15 @@ impl ViewState {
             || " ".repeat(number_width),
             |number| format!("{:>number_width$}", number.text()),
         );
-        let content = format!("{number} {}", truncate(&cell.text, text_width as u16));
+        let text_width = u16::try_from(text_width).unwrap_or(u16::MAX);
+        let content = format!("{number} {}", truncate(&cell.text, text_width));
         let content = truncate(&content, width);
-        let padding = usize::from(width).saturating_sub(content.width());
-        queue!(
-            output,
-            MoveTo(x, y),
-            Print(content),
-            Print(" ".repeat(padding))
-        )?;
-        if self.color || selected {
-            queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
+        queue!(output, Print(&content))?;
+        if background {
+            let padding = usize::from(width).saturating_sub(content.width());
+            queue!(output, Print(" ".repeat(padding)))?;
         }
+        queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
         Ok(())
     }
 
@@ -560,57 +590,32 @@ impl ViewState {
         &self,
         output: &mut impl Write,
         geometry: LayoutGeometry,
-        y: u16,
         pane: Pane,
         cell: &ViewCell,
         selected: bool,
     ) -> Result<()> {
-        if self.color {
-            let background = line_background(cell.kind, selected);
-            if let Some(background) = background {
-                queue!(
-                    output,
-                    SetForegroundColor(Color::White),
-                    SetBackgroundColor(background),
-                    SetAttribute(Attribute::Bold)
-                )?;
-            }
-        } else if selected {
-            queue!(output, SetAttribute(Attribute::Reverse))?;
-        }
+        queue!(output, MoveToColumn(geometry.content_x))?;
+        let background = self.begin_cell(output, cell.kind, cell.moved, selected)?;
 
         let label = if geometry.stacked_label_width == 0 {
             String::new()
         } else {
-            format!(
-                "{:<4}",
-                if pane == Pane::Shared {
-                    ""
-                } else {
-                    pane.label()
-                }
-            )
+            format!("{:<4}", pane.label())
         };
-        let text = truncate(&cell.text, geometry.stacked_text_width as u16);
+        let text_width = u16::try_from(geometry.stacked_text_width).unwrap_or(u16::MAX);
+        let text = truncate(&cell.text, text_width);
         let number = cell.number.as_ref();
+        let number_width = u16::try_from(geometry.stacked_number_width).unwrap_or(u16::MAX);
         let number_text = number.map_or_else(String::new, LineNumber::text);
-        let number_text = truncate(&number_text, geometry.stacked_number_width as u16);
-        let number_padding = geometry
-            .stacked_number_width
-            .saturating_sub(number_text.width());
-        let content_padding = usize::from(geometry.content_width).saturating_sub(
-            geometry.stacked_label_width + geometry.stacked_number_width + 1 + text.width(),
-        );
-        queue!(output, MoveTo(geometry.content_x, y), Print(&label))?;
-        if self.color
-            && let Some(LineNumber::OldNew { old, new }) = number
-            && (LineNumber::OldNew {
-                old: *old,
-                new: *new,
-            })
-            .display_width()
-                <= geometry.stacked_number_width
+        let number_text = truncate(&number_text, number_width);
+        queue!(output, Print(&label))?;
+        let used = if self.options.color
+            && let Some(number @ LineNumber::OldNew { old, new }) = number
+            && number.display_width() <= geometry.stacked_number_width
         {
+            let number_padding = geometry
+                .stacked_number_width
+                .saturating_sub(number_text.width());
             queue!(
                 output,
                 Print(" ".repeat(number_padding)),
@@ -626,24 +631,22 @@ impl ViewState {
             } else {
                 queue!(output, ResetColor)?;
             }
-            queue!(
-                output,
-                Print(" "),
-                Print(text),
-                Print(" ".repeat(content_padding))
-            )?;
+            queue!(output, Print(" "), Print(&text))?;
+            geometry.stacked_label_width + geometry.stacked_number_width + 1 + text.width()
         } else {
             let content = format!(
                 "{number_text:>width$} {text}",
                 width = geometry.stacked_number_width
             );
             let content = truncate(&content, geometry.content_width);
-            let padding = usize::from(geometry.content_width).saturating_sub(content.width());
-            queue!(output, Print(content), Print(" ".repeat(padding)))?;
+            queue!(output, Print(&content))?;
+            label.width() + content.width()
+        };
+        if background {
+            let padding = usize::from(geometry.content_width).saturating_sub(used);
+            queue!(output, Print(" ".repeat(padding)))?;
         }
-        if self.color || selected {
-            queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
-        }
+        queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
         Ok(())
     }
 
@@ -651,19 +654,27 @@ impl ViewState {
         if height == 0 {
             return Ok(());
         }
-        let view_rows = usize::from(height.saturating_sub(3));
+        let view_rows = self.viewport_rows(height);
         let end = (self.scroll + view_rows).min(self.rows.len());
-        let file_status = self.current_file().map_or_else(
-            || "no file".to_owned(),
-            |(index, file)| format!("{}/{} {}", index + 1, self.files.len(), file.label),
-        );
-        let status = format!(
-            " {file_status} · rows {}-{} of {} · ↑/↓ j/k move  n/p file  q quit ",
+        // `+` while Git is still writing: the count is not final yet.
+        let more = if self.reading { "+" } else { "" };
+        let rows = format!(
+            "rows {}-{} of {}{more}",
             self.scroll.saturating_add(1),
             end,
             self.rows.len()
         );
-        if self.color {
+        // Text with no file headers has nothing for n/p to step between.
+        let status = if self.files.is_empty() {
+            format!(" {rows} · ↑/↓ j/k move  q quit ")
+        } else {
+            let file_status = self.current_file().map_or_else(
+                || "no file".to_owned(),
+                |(index, file)| format!("{}/{} {}", index + 1, self.files.len(), file.label),
+            );
+            format!(" {file_status} · {rows} · ↑/↓ j/k move  n/p file  q quit ")
+        };
+        if self.options.color {
             queue!(
                 output,
                 SetForegroundColor(Color::White),
@@ -676,7 +687,7 @@ impl ViewState {
             Clear(ClearType::CurrentLine),
             Print(truncate(&status, width))
         )?;
-        if self.color {
+        if self.options.color {
             queue!(output, ResetColor, SetAttribute(Attribute::Reset))?;
         }
         Ok(())
@@ -686,9 +697,7 @@ impl ViewState {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok(false);
         }
-        let page = terminal::size().map_or(1, |(_, height)| {
-            usize::from(height.saturating_sub(3)).max(1)
-        });
+        let page = terminal::size().map_or(1, |(_, height)| self.viewport_rows(height).max(1));
         let last_row = self.rows.len().saturating_sub(1);
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
@@ -710,8 +719,7 @@ impl ViewState {
             KeyCode::Char('p') => self.previous_file(),
             _ => {}
         }
-        let viewport_rows =
-            terminal::size().map_or(0, |(_, height)| usize::from(height.saturating_sub(3)));
+        let viewport_rows = terminal::size().map_or(0, |(_, height)| self.viewport_rows(height));
         self.keep_cursor_visible(viewport_rows);
         Ok(true)
     }
@@ -743,234 +751,8 @@ impl ViewState {
     }
 }
 
-fn wrap_row(row: &DiffRow, geometry: LayoutGeometry) -> Vec<ViewRow> {
-    match row {
-        DiffRow::Full(DiffLine { text, kind }) => {
-            wrap_text(text, usize::from(geometry.content_width))
-                .into_iter()
-                .map(|text| ViewRow::Full { text, kind: *kind })
-                .collect()
-        }
-        DiffRow::Sides { old, new } => match geometry.mode {
-            LayoutMode::SideBySide => {
-                let old = old
-                    .as_ref()
-                    .map(|line| wrap_side_line(line, geometry.side_text_width))
-                    .unwrap_or_default();
-                let new = new
-                    .as_ref()
-                    .map(|line| wrap_side_line(line, geometry.side_text_width))
-                    .unwrap_or_default();
-                let height = old.len().max(new.len());
-                (0..height)
-                    .map(|index| ViewRow::Sides {
-                        old: old.get(index).cloned(),
-                        new: new.get(index).cloned(),
-                    })
-                    .collect()
-            }
-            LayoutMode::Stacked => {
-                let mut rows = Vec::new();
-                if let (Some(old), Some(new)) = (old, new)
-                    && old.kind == LineKind::Context
-                    && new.kind == LineKind::Context
-                    && old.text == new.text
-                {
-                    rows.extend(wrap_stacked_context(old, new, geometry.stacked_text_width));
-                } else {
-                    if let Some(old) = old {
-                        rows.extend(wrap_stacked_line(
-                            old,
-                            Pane::Old,
-                            geometry.stacked_text_width,
-                        ));
-                    }
-                    if let Some(new) = new {
-                        rows.extend(wrap_stacked_line(
-                            new,
-                            Pane::New,
-                            geometry.stacked_text_width,
-                        ));
-                    }
-                }
-                rows
-            }
-        },
-    }
-}
-
-fn wrap_side_line(line: &SideBySideLine, width: usize) -> Vec<ViewCell> {
-    wrap_text(&line.text, width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| ViewCell {
-            number: (index == 0).then_some(LineNumber::Single(line.number)),
-            text,
-            kind: line.kind,
-        })
-        .collect()
-}
-
-fn wrap_stacked_line(line: &SideBySideLine, pane: Pane, width: usize) -> Vec<ViewRow> {
-    wrap_text(&line.text, width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| ViewRow::Stacked {
-            pane,
-            cell: ViewCell {
-                number: (index == 0).then_some(LineNumber::Single(line.number)),
-                text,
-                kind: line.kind,
-            },
-        })
-        .collect()
-}
-
-fn wrap_stacked_context(old: &SideBySideLine, new: &SideBySideLine, width: usize) -> Vec<ViewRow> {
-    let number = if old.number == new.number {
-        LineNumber::Single(old.number)
-    } else {
-        LineNumber::OldNew {
-            old: old.number,
-            new: new.number,
-        }
-    };
-    wrap_text(&old.text, width)
-        .into_iter()
-        .enumerate()
-        .map(|(index, text)| ViewRow::Stacked {
-            pane: Pane::Shared,
-            cell: ViewCell {
-                number: (index == 0).then(|| number.clone()),
-                text,
-                kind: LineKind::Context,
-            },
-        })
-        .collect()
-}
-
-fn stacked_line_number_width(document: &DiffDocument) -> usize {
-    document
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let DiffRow::Sides { old, new } = row else {
-                return None;
-            };
-            let width = match (old, new) {
-                (Some(old), Some(new))
-                    if old.kind == LineKind::Context
-                        && new.kind == LineKind::Context
-                        && old.text == new.text =>
-                {
-                    if old.number == new.number {
-                        LineNumber::Single(old.number).display_width()
-                    } else {
-                        LineNumber::OldNew {
-                            old: old.number,
-                            new: new.number,
-                        }
-                        .display_width()
-                    }
-                }
-                (Some(old), Some(new)) => LineNumber::Single(old.number)
-                    .display_width()
-                    .max(LineNumber::Single(new.number).display_width()),
-                (Some(line), None) | (None, Some(line)) => {
-                    LineNumber::Single(line.number).display_width()
-                }
-                (None, None) => return None,
-            };
-            Some(width)
-        })
-        .max()
-        .unwrap_or(1)
-}
-
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
-    let text = sanitize_text(text);
-    let characters = text.chars().collect::<Vec<_>>();
-    if characters.is_empty() {
-        return vec![String::new()];
-    }
-
-    let width = width.max(1);
-    let mut wrapped = Vec::new();
-    let mut start = 0;
-    while start < characters.len() {
-        let mut end = start;
-        let mut columns = 0;
-        while end < characters.len() {
-            let character_width = characters[end].width().unwrap_or(0);
-            if end > start && columns + character_width > width {
-                break;
-            }
-            columns += character_width;
-            end += 1;
-            if columns >= width {
-                break;
-            }
-        }
-        end = end.max(start + 1);
-        if end == characters.len() {
-            wrapped.push(characters[start..end].iter().collect());
-            break;
-        }
-
-        let break_at = (start..end)
-            .rev()
-            .find(|index| *index > start && characters[*index].is_whitespace());
-        if let Some(break_at) = break_at {
-            wrapped.push(characters[start..break_at].iter().collect());
-            start = break_at;
-            while start < characters.len() && characters[start].is_whitespace() {
-                start += 1;
-            }
-        } else {
-            wrapped.push(characters[start..end].iter().collect());
-            start = end;
-        }
-    }
-    wrapped
-}
-
-fn line_number_width(panel_width: usize) -> usize {
-    panel_width.saturating_sub(2).min(5)
-}
-
 fn max_scroll(row_count: usize, viewport_rows: usize) -> usize {
     row_count.saturating_sub(viewport_rows)
-}
-
-fn sanitize_text(text: &str) -> String {
-    let mut visible = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control() {
-            if character == '\t' {
-                visible.push_str("    ");
-            } else {
-                visible.push_str(&format!("\\u{{{:x}}}", u32::from(character)));
-            }
-        } else {
-            visible.push(character);
-        }
-    }
-    visible
-}
-
-fn truncate(text: &str, width: u16) -> String {
-    let max_columns = usize::from(width);
-    let mut columns = 0;
-    let mut output = String::new();
-    for character in sanitize_text(text).chars() {
-        let character_width = character.width().unwrap_or(0);
-        if columns + character_width > max_columns {
-            break;
-        }
-        output.push(character);
-        columns += character_width;
-    }
-    output
 }
 
 struct TerminalGuard;

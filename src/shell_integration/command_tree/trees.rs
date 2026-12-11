@@ -72,7 +72,7 @@ static ZHTTP: CommandSpec = CommandSpec {
 #[cfg(feature = "zpager")]
 static ZPAGER: CommandSpec = CommandSpec {
     name: "zpager",
-    about: "View diff text in a scrollable terminal view",
+    about: "Page Git output, with diffs side by side",
     options: &[
         option(
             "--columns",
