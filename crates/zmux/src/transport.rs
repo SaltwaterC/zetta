@@ -85,14 +85,33 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn read(path: &Path) -> Result<Self> {
-        let endpoint = Self::read_unchecked(path)?;
+        Self::read_unchecked(path)?.check_version(path)
+    }
+
+    /// Probe before checking the schema. A stale endpoint can be replaced,
+    /// but a live daemon owns the directory even when its schema differs.
+    /// Never send a request or return credentials until the version matches.
+    pub(crate) fn read_live(path: &Path) -> Result<Option<Self>> {
+        let Ok(endpoint) = Self::read_unchecked(path) else {
+            return Ok(None);
+        };
+        if Stream::connect(&endpoint.socket_path).is_err() {
+            return Ok(None);
+        }
+        let pid = endpoint.process_id;
+        endpoint.check_version(path).map(Some).with_context(|| {
+            format!("multiplexer process {pid} is incompatible with this build. Save your sessions before restarting it")
+        })
+    }
+
+    fn check_version(self, path: &Path) -> Result<Self> {
         anyhow::ensure!(
-            endpoint.version == ENDPOINT_VERSION,
+            self.version == ENDPOINT_VERSION,
             "multiplexer endpoint {} has unsupported version {}",
             path.display(),
-            endpoint.version
+            self.version
         );
-        Ok(endpoint)
+        Ok(self)
     }
 
     /// Reads the Windows pseudoconsole host endpoint with the current schema.

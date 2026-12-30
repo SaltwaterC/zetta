@@ -28,3 +28,18 @@ for index, down in [(1, 1), (2, 0)]:
     assert int.from_bytes(record[14:16], "little") == 955
     assert int.from_bytes(record[16:20], "little") == 16
 print("RECORDS_OK", flush=True)
+
+# Read like a TUI that asks the driver for one event at a time.
+payload = ("error[E1234]: build failed in src/main.rs:42\r" * 1600 + "!").encode("utf-16-le")
+received = bytearray()
+events = 0
+while len(received) < len(payload):
+    assert kernel.ReadConsoleInputW(handle, buffer, 1, ctypes.byref(count))
+    assert count.value == 1
+    events += 1
+    record = buffer.raw
+    if record[4] and record[14:16] != b"\0\0":
+        received.extend(record[14:16])
+assert received == payload
+assert events == len(payload) // 2
+print("PASTE_OK", flush=True)

@@ -105,6 +105,7 @@ pub struct Server {
     /// A WriteConsoleInputA call's trailing DBCS lead byte, for the next.
     pub(super) input_lead: Option<[u8; 20]>,
     pub(super) legacy_column: Option<(u64, crate::legacy::Column)>,
+    win32_request: crate::win32_input::Win32InputRequest,
     /// A palette the embedder changed, applied before the next request.
     pub(crate) pending_palette: std::sync::Arc<std::sync::Mutex<Option<Palette>>>,
     /// Output code page state; the ASCII shortcut is cached per code page.
@@ -162,6 +163,7 @@ impl Server {
             sink_bytes: 0,
             input_lead: None,
             legacy_column: None,
+            win32_request: Default::default(),
             pending_palette: Default::default(),
             decoder: Decoder::default(),
             requests: 0,
@@ -266,6 +268,7 @@ impl Server {
                     if let Some(input) = &self.input {
                         input.disconnected(d.process, client.pid);
                     }
+                    self.release_win32_request(d.process)?;
                 }
                 Ok((0, 0))
             }
@@ -437,6 +440,7 @@ impl Server {
     /// Hands text to the embedder and runs the Ctrl+C probe over it.
     fn consume(&mut self, bytes: &[u8], process: usize) -> io::Result<()> {
         self.sink_write(bytes)?;
+        self.observe_win32_request(bytes, process)?;
         if self.ctrl_probe {
             self.probe_tail.extend_from_slice(bytes);
             if self.control.is_none()
@@ -524,12 +528,22 @@ impl Server {
         {
             return Ok((SHARING_VIOLATION, 0));
         }
-        let body = self.reply[..body_size].to_vec();
         let flags = if records {
-            u16::from_le_bytes([body[4], body[5]])
+            u16::from_le_bytes([self.reply[4], self.reply[5]])
         } else {
             0
         };
+        if records
+            && unicode
+            && flags == 0
+            && descriptor.output_size as usize == body_size + size_of::<crate::keys::Record>()
+            && let Some(record) = input.try_read_one(descriptor)
+        {
+            set_u32(&mut self.reply, 0, 1);
+            self.reply.extend_from_slice(&record);
+            return Ok((0, record.len()));
+        }
+        let body = self.reply[..body_size].to_vec();
         let accepted = input.request(crate::input::Request {
             descriptor,
             body,

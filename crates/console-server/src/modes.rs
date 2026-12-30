@@ -55,11 +55,13 @@ impl Server {
     }
     /// OpenConsole's input buffer re-encodes keys itself in VT input mode;
     /// here the terminal already encodes them with the modes the application
-    /// set through its output, so it is asked to leave win32-input-mode.
+    /// set through its output, so it is asked to leave win32-input-mode
+    /// unless the application asked for that mode itself.
     fn request_terminal_input(&mut self, before: (bool, bool)) -> io::Result<()> {
         let (vt, mouse) = self.terminal_input();
         if vt != before.0 {
-            self.write_vt(if vt { "\x1b[?9001l" } else { "\x1b[?9001h" })?;
+            let win32 = !vt || self.win32_request.standing();
+            self.write_vt(if win32 { "\x1b[?9001h" } else { "\x1b[?9001l" })?;
         }
         if mouse != before.1 {
             // WriteSGR1006: any-event tracking in SGR encoding.
@@ -70,6 +72,35 @@ impl Server {
             })?;
         }
         Ok(())
+    }
+    /// An application may ask for win32-input-mode in its output, which
+    /// reaches the terminal on its own; its VT input then gets keys that way.
+    /// Withdrawing it must not take the mode from the server, which needs it
+    /// for console records.
+    pub(super) fn observe_win32_request(&mut self, bytes: &[u8], process: usize) -> io::Result<()> {
+        let Some(asked) = self.win32_request.observe(bytes, process) else {
+            return Ok(());
+        };
+        if !asked && !self.terminal_input().0 {
+            self.write_vt("\x1b[?9001h")?;
+        }
+        self.win32_request_changed();
+        Ok(())
+    }
+    /// A client left; its request goes with it.
+    pub(super) fn release_win32_request(&mut self, process: usize) -> io::Result<()> {
+        if self.win32_request.disconnected(process) {
+            if self.terminal_input().0 {
+                self.write_vt("\x1b[?9001l")?;
+            }
+            self.win32_request_changed();
+        }
+        Ok(())
+    }
+    fn win32_request_changed(&self) {
+        if let Some(input) = &self.input {
+            input.set_win32_requested(self.win32_request.standing());
+        }
     }
     /// VtIo::StartIfNeeded's requests, without the DA1 query it uses only
     /// to tune itself.

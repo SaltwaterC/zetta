@@ -180,9 +180,10 @@ fn native_input_records_preserve_resize_unicode_modifiers_and_key_up() {
         Output(sender),
     )
     .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut bytes = Vec::new();
     let mut sent = false;
+    let mut paste_sent = false;
     while Instant::now() < deadline {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(Event::Bytes(data)) => bytes.extend_from_slice(&data),
@@ -195,10 +196,27 @@ fn native_input_records_preserve_resize_unicode_modifiers_and_key_up() {
             assert_eq!(session.input(keys).unwrap(), keys.len());
             sent = true;
         }
+        if !paste_sent && bytes.windows(10).any(|bytes| bytes == b"RECORDS_OK") {
+            paste_sent = true;
+            let log = "error[E1234]: build failed in src/main.rs:42\r\n".repeat(1600);
+            let paste = format!("\x1b[200~{log}\x1b[201~");
+            for mut remaining in [paste.as_bytes(), b"\x1b[49;2;33;1;16;1_"] {
+                while !remaining.is_empty() && Instant::now() < deadline {
+                    match session.input(remaining) {
+                        Ok(n) => remaining = &remaining[n..],
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(e) => panic!("{e}"),
+                    }
+                }
+                assert!(remaining.is_empty());
+            }
+        }
     }
     session.close();
     assert!(
-        sent && bytes.windows(10).any(|bytes| bytes == b"RECORDS_OK"),
+        sent && bytes.windows(8).any(|bytes| bytes == b"PASTE_OK"),
         "{:?}",
         String::from_utf8_lossy(&bytes)
     );

@@ -71,6 +71,14 @@ fn input_modes_report_their_flags_including_the_inverted_one() {
 }
 
 #[test]
+fn win32_input_mode_is_reported_as_supported_in_either_state() {
+    let (mut term, mut parser, listener) = terminal();
+    assert_eq!(reported(&mut term, &mut parser, &listener, &["?9001"]), [2]);
+    parser.advance(&mut term, b"\x1b[?9001h");
+    assert_eq!(reported(&mut term, &mut parser, &listener, &["?9001"]), [1]);
+}
+
+#[test]
 fn sgr_pixel_mouse_replaces_the_other_extended_encodings() {
     let (mut term, mut parser, listener) = terminal();
     parser.advance(&mut term, b"\x1b[?1006h\x1b[?1016h");

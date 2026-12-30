@@ -1,6 +1,8 @@
 use super::*;
 fn state() -> State {
     State {
+        servicing: false,
+        blocked: false,
         records: VecDeque::new(),
         charge: crate::budget::Budget::session().empty(),
         pending: Default::default(),
@@ -8,6 +10,7 @@ fn state() -> State {
         first_event: None,
         requests: VecDeque::new(),
         keys: keys::Decoder::default(),
+        win32_requested: false,
         closed: false,
         clients: Default::default(),
         handles: Default::default(),
@@ -95,6 +98,30 @@ fn vt_input_mode_stores_terminal_input_as_text_and_reencodes_late_win32_keys() {
         true,
     );
     assert_eq!(typed(&input), "\x1b[A".encode_utf16().collect::<Vec<_>>());
+}
+#[test]
+fn a_client_that_asked_for_win32_input_gets_whole_keys_beside_plain_paste_text() {
+    let mut input = state();
+    input.win32_requested = true;
+    // Shift+Enter, its release, and an Escape: VT text would lose the
+    // modifier and the release.
+    let keys = "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[27;1;27;1;0;1_";
+    let paste = "\x1b[200~a\nb\x1b[201~";
+    decode_input(&mut input, keys.as_bytes(), false, true);
+    decode_input(&mut input, paste.as_bytes(), false, true);
+    assert_eq!(
+        typed(&input),
+        format!("{keys}{paste}").encode_utf16().collect::<Vec<_>>()
+    );
+    // Ctrl+C is still the console's in processed mode.
+    let controls = decode_input(&mut state(), b"\x1b[67;46;3;1;8;1_", true, true);
+    assert!(controls.ctrl_c);
+    // Records do not depend on the request.
+    let mut input = state();
+    input.win32_requested = true;
+    decode_input(&mut input, b"\x1b[13;28;13;1;16;1_", false, false);
+    assert_eq!(input.records.len(), 1);
+    assert_eq!(input.records[0][10], 13);
 }
 #[test]
 fn ansi_input_records_carry_one_code_page_byte_each() {
@@ -275,4 +302,72 @@ fn records_written_past_the_session_budget_are_not_queued() {
     assert_eq!(lock(&input.0.state).records.len(), 10);
     drop(input);
     assert_eq!(budget.used(), 0);
+}
+
+#[test]
+fn native_bracketed_paste_survives_split_text_and_returns_to_normal_keys() {
+    let paste = "\x1b[200~A🙂\r\nB\nC\x1b[201~";
+    for split in 2..paste.len() {
+        let mut queue = state();
+        let (first, second) = paste.as_bytes().split_at(split);
+        decode_input(&mut queue, first, false, false);
+        decode_input(&mut queue, second, false, false);
+        assert_eq!(
+            typed(&queue),
+            "A🙂\rB\rC".encode_utf16().collect::<Vec<_>>()
+        );
+        assert_eq!(queue.records.len(), 7, "split at {split}");
+        assert_eq!(queue.records[3][10], 13);
+        assert_eq!(queue.records[5][10], 13);
+        assert_eq!(u32_at(&queue.records[5], 16), keys::SHIFT);
+        decode_input(&mut queue, b"x", false, false);
+        assert_eq!(queue.records.len(), 9);
+        assert_eq!(queue.records[8][4], 0, "ordinary release");
+    }
+}
+
+#[test]
+fn vt_bracketed_paste_preserves_markers_and_line_endings() {
+    let mut queue = state();
+    let paste = "\x1b[200~A🙂\r\nB\x1b[201~";
+    for chunk in paste.as_bytes().chunks(2) {
+        decode_input(&mut queue, chunk, false, true);
+    }
+    assert_eq!(typed(&queue), paste.encode_utf16().collect::<Vec<_>>());
+}
+
+#[test]
+fn direct_reads_respect_older_requests_and_wake_a_blocked_paste_in_chunks() {
+    let input = input();
+    let descriptor = Descriptor {
+        process: 1,
+        object: 2,
+        ..Default::default()
+    };
+    {
+        let mut state = lock(&input.0.state);
+        state.clients.insert(1);
+        state.handles.insert(2);
+        state.records.resize(INPUT_LIMIT, record_char(65));
+        state.requests.push_back(read(true, 1));
+    }
+    assert_eq!(
+        input.write(b"x").unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(input.try_read_one(descriptor), None);
+    {
+        let mut state = lock(&input.0.state);
+        state.requests.clear();
+        state.servicing = true;
+    }
+    assert_eq!(input.try_read_one(descriptor), None);
+    lock(&input.0.state).servicing = false;
+    for _ in 1..WRITE_CHUNK {
+        assert_eq!(input.try_read_one(descriptor), Some(record_char(65)));
+    }
+    assert!(lock(&input.0.state).blocked);
+    assert_eq!(input.try_read_one(descriptor), Some(record_char(65)));
+    assert!(!lock(&input.0.state).blocked);
+    assert_eq!(input.ready(), INPUT_LIMIT - WRITE_CHUNK);
 }

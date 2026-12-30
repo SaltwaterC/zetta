@@ -31,6 +31,7 @@ pub const ENHANCED_KEY: u32 = 0x100;
 
 const VK_BACK: u16 = 0x08;
 const VK_TAB: u16 = 0x09;
+const VK_RETURN: u16 = 0x0d;
 const VK_SHIFT: u16 = 0x10;
 const VK_CONTROL: u16 = 0x11;
 const VK_MENU: u16 = 0x12;
@@ -93,18 +94,22 @@ pub fn focus(focused: bool) -> Record {
 pub enum Event {
     /// Records synthesized from VT, mouse and focus input.
     Records(Vec<Record>),
-    /// A win32-input-mode key, which goes through Ctrl+C/Ctrl+Break
+    /// A single key, which goes through Ctrl+C/Ctrl+Break
     /// handling (OpenConsole's WriteCtrlKey) before reaching the buffer.
     Key(Record),
     /// Text stored as character key-downs without virtual keys, as
-    /// InputBuffer::WriteString does: VT passed through, and typed text in
-    /// VT input mode.
+    /// InputBuffer::WriteString does for VT input. Also used for the text
+    /// runs of a native bracketed paste.
     Raw(String),
 }
 
 #[derive(Default)]
 pub struct Decoder {
     pending: Vec<u8>,
+    /// Native console clients still read records when they enable bracketed
+    /// paste. Keep the payload as text across transport writes.
+    pasting: bool,
+    paste_cr: bool,
     buttons: u32,
     last_click: Option<(Instant, (i16, i16), usize)>,
     /// A win32-input-mode key has arrived, so CSI R is a cursor report
@@ -142,6 +147,11 @@ impl Decoder {
         let mut events = Vec::new();
         let mut offset = 0;
         while offset < data.len() {
+            if self.pasting && &data[offset..] == b"\x1b" {
+                // The end marker can straddle a write even after its ESC.
+                self.pending.push(0x1b);
+                break;
+            }
             let Some((token, length)) = tokenize(&data[offset..]) else {
                 // Hold an incomplete sequence, but never more than a terminal
                 // would plausibly split; anything longer is passed through.
@@ -153,6 +163,12 @@ impl Decoder {
                 }
                 break;
             };
+            if data[offset] == 0x1b {
+                // Zetta strips ESC from paste text, so another sequence also
+                // terminates a truncated paste before normal key handling.
+                self.pasting = &data[offset..offset + length] == b"\x1b[200~";
+                self.paste_cr = false;
+            }
             self.dispatch(token, vt_input, &mut events);
             offset += length;
         }
@@ -160,8 +176,33 @@ impl Decoder {
     }
 
     fn dispatch(&mut self, token: Token<'_>, vt: bool, events: &mut Vec<Event>) {
+        // Native record readers have no paste event. Avoid synthetic key-up
+        // and modifier traffic, and send CRLF as one Enter, never Ctrl+J.
+        if self.pasting && !vt {
+            let after_cr =
+                std::mem::replace(&mut self.paste_cr, matches!(token, Token::Control(b'\r')));
+            match token {
+                Token::Control(b'\n') if after_cr => return,
+                Token::Control(byte @ (b'\r' | b'\n')) => {
+                    // A bare LF means a line break. Shift+Enter keeps it
+                    // distinct from submit in multiline editors while still
+                    // letting burst detectors collect it as a newline.
+                    let modifiers = if byte == b'\n' { SHIFT } else { 0 };
+                    events.push(Event::Key(key(
+                        true,
+                        1,
+                        VK_RETURN,
+                        scan_code(VK_RETURN),
+                        VK_RETURN,
+                        modifiers,
+                    )));
+                    return;
+                }
+                _ => {}
+            }
+        }
         match token {
-            Token::Text(text) if vt => events.push(Event::Raw(text.to_owned())),
+            Token::Text(text) if vt || self.pasting => events.push(Event::Raw(text.to_owned())),
             Token::Text(text) => {
                 let mut records = Vec::new();
                 for unit in text.encode_utf16() {
@@ -667,6 +708,20 @@ fn string(data: &[u8], osc: bool) -> Option<(Token<'_>, usize)> {
         index += 1;
     }
     None
+}
+
+/// A key as win32-input-mode writes it, for a client that asked for that.
+pub fn win32_text(record: &Record) -> String {
+    let short = |at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+    let state = u32::from_le_bytes([record[16], record[17], record[18], record[19]]);
+    format!(
+        "\x1b[{};{};{};{};{state};{}_",
+        short(10),
+        short(12),
+        short(14),
+        u8::from(record[4] != 0),
+        short(8),
+    )
 }
 
 /// TerminalInput's encoding of a win32 key for VT input mode, for keys that

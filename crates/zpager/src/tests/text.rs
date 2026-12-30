@@ -90,6 +90,8 @@ fn truncation_keeps_styles_and_stops_at_the_column_limit() {
 
 #[test]
 fn painting_resets_between_runs_and_lays_the_highlight_under_each() {
+    // Check the actual SGR bytes even when the runner sets NO_COLOR.
+    crossterm::style::force_color_output(true);
     let text = StyledText::from_ansi("a\x1b[31mb\x1b[mc");
     let mut output = Vec::new();
     paint(&mut output, &text, Some(Color::DarkGrey)).unwrap();

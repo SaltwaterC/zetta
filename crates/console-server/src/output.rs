@@ -124,7 +124,8 @@ pub trait ConsoleOutput: Send {
         None
     }
     fn ended(&mut self) {}
-    /// Readiness callbacks must not wait for a blocked output write/flush.
+    /// Called under the input queue lock. Readiness callbacks must not
+    /// reenter input or wait for a blocked output write/flush.
     fn input_readiness(&self) -> Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>> {
         None
     }

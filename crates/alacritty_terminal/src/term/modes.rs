@@ -338,6 +338,8 @@ impl<T: EventListener> Term<T> {
             PrivateMode::Unknown(2) => ModeState::Set,
             PrivateMode::Unknown(42) => self.protocol.nrcs.into(),
             PrivateMode::Unknown(2048) => self.protocol.in_band_resize.into(),
+            // Codex takes a paste whole only from a terminal that knows this mode.
+            PrivateMode::Unknown(9001) => self.mode.contains(TermMode::WIN32_INPUT).into(),
             PrivateMode::Unknown(1016) => self.mode.contains(TermMode::SGR_PIXEL_MOUSE).into(),
             PrivateMode::Unknown(raw) if let Some((flag, set)) = input_mode_flag(raw) => {
                 (self.mode.contains(flag) == set).into()

@@ -43,6 +43,8 @@ mod session;
 #[cfg(windows)]
 pub mod state;
 #[cfg(windows)]
+mod win32_input;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 pub use output::{ConsoleOutput, OutputMode, Pen, PenColor, Screen};

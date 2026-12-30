@@ -9,6 +9,7 @@
 use std::{fs, io, os::windows::io::FromRawHandle as _, path::Path};
 
 use windows::{
+    Win32::Foundation::WIN32_ERROR,
     Win32::Storage::FileSystem::{
         CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE, FILE_SHARE_NONE,
     },
@@ -39,7 +40,13 @@ pub(super) fn create_new(path: &Path) -> io::Result<fs::File> {
             None,
         )
     }
-    .map_err(io::Error::from)?;
+    .map_err(|error| {
+        // std classifies the Win32 code, not its HRESULT wrapper.
+        WIN32_ERROR::from_error(&error).map_or_else(
+            || io::Error::from(error),
+            |code| io::Error::from_raw_os_error(code.0 as i32),
+        )
+    })?;
     // SAFETY: `handle` was just opened and is owned by nothing else.
     Ok(unsafe { fs::File::from_raw_handle(handle.0) })
 }

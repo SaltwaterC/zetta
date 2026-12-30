@@ -20,6 +20,16 @@ without acquiring their output lock. Input accepts the terminal's stream:
 win32-input-mode keys (`CSI Vk;Sc;Uc;Kd;Cs;Rc_`), VT keys, SGR mouse and focus
 reports, and text.
 
+When a native Windows TUI enables bracketed paste but reads console records,
+the server sends one key-down per UTF-16 unit of printable text. This avoids
+extra modifier and release events for clients that read one record at a time.
+CRLF produces one Enter and a lone LF produces Shift+Enter. Applications using
+VT input receive the paste delimiters and original line endings.
+
+Codex reads a paste whole, rather than key by key, once DECRQM reports both
+bracketed paste (2004) and win32-input-mode (9001) as supported. The terminal
+behind the embedder answers that, not this server.
+
 What OpenConsole does, and where it lives here:
 
 | Module | Owns |
@@ -29,6 +39,7 @@ What OpenConsole does, and where it lives here:
 | `screen.rs`, `buffers.rs`, `cells.rs` | Screen info, cursor, attributes; cell reads/writes, fills, scrolling, extra screen buffers |
 | `modes.rs`, `state.rs`, `info.rs` | Modes, code pages and the fixed answers a ConPTY console gives |
 | `input.rs`, `keys.rs`, `read.rs` | The input queue, terminal input decoding, raw and cooked reads |
+| `win32_input.rs` | Which client asked for win32-input-mode in its output, so its VT input keeps whole keys |
 | `cooked.rs`, `history.rs`, `alias.rs`, `doskey.rs` | cmd's line editor, command history, doskey aliases and their APIs |
 | `title.rs`, `signals.rs`, `window.rs`, `control.rs` | Titles, control events, the pseudo window |
 | `session.rs`, `native.rs` | Launch, the child's job, and close with CTRL_CLOSE_EVENT |

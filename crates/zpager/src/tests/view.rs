@@ -26,6 +26,8 @@ impl Write for RecordingOutput {
 }
 
 fn options(color: bool) -> ViewOptions {
+    // Let ViewOptions alone control colour even when the test runner sets NO_COLOR.
+    crossterm::style::force_color_output(true);
     ViewOptions {
         color,
         columns: 20,

@@ -212,9 +212,8 @@ impl Input {
                 state.records.push_front(rest);
             }
         }
-        let input_ready = state.records.len() < 65536;
+        self.resume_writer(&mut state);
         drop(state);
-        self.input_ready(input_ready);
         if text.is_empty() {
             return None;
         }
@@ -348,11 +347,12 @@ impl Input {
                 editing.aliases.clear_cmd();
             }
         }
-        if used < records.len() {
+        {
             let mut state = lock(&self.0.state);
             for record in records[used..].iter().rev() {
                 state.records.push_front(*record);
             }
+            self.resume_writer(&mut state);
         }
         if echo {
             let (size, cursor) = self.geometry()?;

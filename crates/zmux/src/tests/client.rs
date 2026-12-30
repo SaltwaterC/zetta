@@ -3,6 +3,39 @@ use super::*;
 use zetta_sync::RecoverPoison as _;
 
 #[test]
+fn incompatible_endpoint_blocks_startup_only_while_live() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("zmux.sock");
+    Endpoint {
+        version: crate::transport::ENDPOINT_VERSION + 1,
+        protocol_version: PROTOCOL_VERSION,
+        process_id: 4242,
+        socket_path: socket_path.clone(),
+        token: "test-token".into(),
+    }
+    .write(&directory.path().join("zmux.json"))
+    .unwrap();
+
+    assert!(
+        Client::connect_existing_at(directory.path())
+            .unwrap()
+            .is_none()
+    );
+    let _listener = crate::transport::Listener::bind(&socket_path).unwrap();
+    for result in [
+        Client::connect_ready_at(directory.path()),
+        Client::connect_for_upgrade_at(directory.path()),
+    ] {
+        let Err(error) = result else {
+            panic!("a live incompatible daemon must prevent a second startup");
+        };
+        let message = format!("{error:#}");
+        assert!(message.contains("4242"), "{message}");
+        assert!(message.contains("unsupported version"), "{message}");
+    }
+}
+
+#[test]
 fn an_acknowledged_upgrade_accepts_peer_disconnects_but_not_other_failures() {
     struct Reader(VecDeque<io::Result<usize>>);
     impl io::Read for Reader {

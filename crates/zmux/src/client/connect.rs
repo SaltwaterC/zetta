@@ -305,17 +305,9 @@ impl Client {
         directory: &std::path::Path,
         version_check: VersionCheck,
     ) -> Result<Option<Self>> {
-        let Ok(endpoint) = Endpoint::read(&endpoint_path(directory)) else {
+        let Some(endpoint) = Endpoint::read_live(&endpoint_path(directory))? else {
             return Ok(None);
         };
-        // Liveness first, and only then the version. An endpoint outlives the
-        // daemon that wrote it, so checking the version first would let a dead
-        // multiplexer's leftover file refuse every attempt to start a live
-        // one — permanently, and with an error about a process that no longer
-        // exists.
-        if Stream::connect(&endpoint.socket_path).is_err() {
-            return Ok(None);
-        }
         // A multiplexer left over from an earlier build cannot serve this
         // client. Finding that out here lets the application report the
         // ownership conflict before it creates a terminal outside the daemon

@@ -40,7 +40,13 @@ pub(crate) struct ReadParams {
     pub wakeup_mask: u32,
     pub control_z: bool,
 }
+const INPUT_LIMIT: usize = 65536;
+const WRITE_CHUNK: usize = 4096;
+
 struct State {
+    /// A read removed from requests but still owned by the input worker.
+    servicing: bool,
+    blocked: bool,
     records: VecDeque<[u8; 20]>,
     /// What WriteConsoleInput can grow `records` to.
     charge: Charge,
@@ -53,6 +59,8 @@ struct State {
     first_event: Option<usize>,
     requests: VecDeque<Request>,
     keys: keys::Decoder,
+    /// A client asked for win32-input-mode, so VT input keeps whole keys.
+    win32_requested: bool,
     closed: bool,
     clients: std::collections::BTreeSet<usize>,
     handles: std::collections::BTreeSet<usize>,
@@ -95,6 +103,8 @@ impl Input {
     ) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new(State {
+                servicing: false,
+                blocked: false,
                 records: VecDeque::new(),
                 charge: budget.empty(),
                 pending: Default::default(),
@@ -102,6 +112,7 @@ impl Input {
                 first_event: None,
                 requests: VecDeque::new(),
                 keys: keys::Decoder::default(),
+                win32_requested: false,
                 closed: false,
                 clients: Default::default(),
                 handles: Default::default(),
@@ -172,6 +183,9 @@ impl Input {
         self.0.mode.store(input, Ordering::Release);
         self.0.output_mode.store(output, Ordering::Release);
     }
+    pub fn set_win32_requested(&self, requested: bool) {
+        lock(&self.0.state).win32_requested = requested;
+    }
     pub fn set_code_page(&self, code_page: u32) {
         self.0.code_page.store(code_page, Ordering::Release);
     }
@@ -181,6 +195,38 @@ impl Input {
     pub fn ready(&self) -> usize {
         lock(&self.0.state).records.len()
     }
+    /// TUIs commonly issue one ReadConsoleInputW per event. Return a queued
+    /// record in the server's next driver reply without waking the worker.
+    /// Leave the last record (and its event reset) to the normal read path.
+    pub fn try_read_one(&self, descriptor: Descriptor) -> Option<keys::Record> {
+        let mut state = lock(&self.0.state);
+        if state.records.len() < 2
+            || state.servicing
+            || !state.requests.is_empty()
+            || state.closed
+            || state.alert.any()
+            || state.ignore_next_keyup
+            || !state.clients.contains(&descriptor.process)
+            || !state.handles.contains(&descriptor.object)
+        {
+            return None;
+        }
+        state.first_event = None;
+        state.cached_ansi.clear();
+        let record = state.records.pop_front();
+        self.resume_writer(&mut state);
+        record
+    }
+
+    // Publish under the queue lock so a late WouldBlock notification cannot
+    // overwrite a wakeup. Make room for a chunk before waking the writer.
+    fn resume_writer(&self, state: &mut State) {
+        if state.blocked && state.records.len() <= INPUT_LIMIT - WRITE_CHUNK {
+            state.blocked = false;
+            self.input_ready(true);
+        }
+    }
+
     pub fn request(&self, request: Request) -> bool {
         let mut state = lock(&self.0.state);
         if state.closed || state.requests.len() >= 256 {
@@ -205,7 +251,7 @@ impl Input {
             .filter(|last| last[..2] == 4u16.to_le_bytes())
         {
             *last = record;
-        } else if state.records.len() < 65536 {
+        } else if state.records.len() < INPUT_LIMIT {
             state.records.push_back(record);
         }
         self.0.event.set();
@@ -263,12 +309,22 @@ impl Input {
         if state.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        if state.records.len() >= 65536 {
-            drop(state);
-            self.input_ready(false);
+        if state.records.len() >= INPUT_LIMIT {
+            if !state.blocked {
+                state.blocked = true;
+                self.input_ready(false);
+            }
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let count = bytes.len().min(4096).min(65536 - state.records.len());
+        let mut count = bytes
+            .len()
+            .min(WRITE_CHUNK)
+            .min(INPUT_LIMIT - state.records.len());
+        // A lone ESC is a key. Keep the first two bytes of a sequence
+        // together when we split a single terminal write ourselves.
+        if count > 0 && count < bytes.len() && bytes[count - 1] == 0x1b {
+            count = if count == 1 { 2 } else { count - 1 };
+        }
         let mode = self.input_mode();
         let controls = decode_input(
             &mut state,
@@ -295,6 +351,7 @@ impl Input {
         loop {
             let request = {
                 let mut state = lock(&self.0.state);
+                state.servicing = false;
                 loop {
                     if state.closed {
                         break state.requests.pop_front();
@@ -316,6 +373,7 @@ impl Input {
                             || owed
                             || state.requests.front().is_some_and(|r| r.nowait))
                     {
+                        state.servicing = true;
                         break state.requests.pop_front();
                     }
                     // Reads queued now are waiting for input.
@@ -432,9 +490,7 @@ impl Input {
             if !request.peek {
                 state.records.drain(..count);
             }
-            let input_ready = state.records.len() < 65536;
-            drop(state);
-            self.input_ready(input_ready);
+            self.resume_writer(&mut state);
             return Ok(Some(bytes));
         }
         state.cached_ansi.clear();
@@ -489,8 +545,7 @@ impl Input {
         state.records.clear();
         state.first_event = None;
         self.0.event.reset();
-        drop(state);
-        self.input_ready(true);
+        self.resume_writer(&mut state);
     }
     fn finish_error(&self, request: &mut Request, status: i32) {
         let completion = Completion::new(request.descriptor.id, status, 0, &mut []);
@@ -567,7 +622,8 @@ const INSERT_MODE: u32 = 0x20;
 /// Applies terminal input to the buffer as InteractDispatch does: win32
 /// keys pass the Ctrl+C/Ctrl+Break check, synthesized records are queued,
 /// and text is stored as character key-downs. In VT input mode a win32 key
-/// that slipped in before the terminal left win32-input-mode is re-encoded.
+/// that slipped in before the terminal left win32-input-mode is re-encoded,
+/// unless a client asked for that mode and expects keys, releases included, so.
 fn decode_input(state: &mut State, bytes: &[u8], processed: bool, vt: bool) -> Controls {
     let mut controls = Controls::default();
     let was_empty = state.records.is_empty();
@@ -582,6 +638,8 @@ fn decode_input(state: &mut State, bytes: &[u8], processed: bool, vt: bool) -> C
                 if found.any() {
                     apply_control(state, found);
                     controls |= found;
+                } else if vt && state.win32_requested {
+                    push_raw(state, &keys::win32_text(&record));
                 } else if vt {
                     if let Some(text) = keys::vt_text(&record) {
                         push_raw(state, &text);

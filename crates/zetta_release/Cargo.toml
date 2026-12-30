@@ -37,7 +37,9 @@ anyhow = "1"
 base64 = "0.22"
 zetta_cli_help = { path = "../zetta_cli_help" }
 # 1.19 is the first with ML-DSA outside the `unstable` feature.
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"], optional = true }
+# Standalone Windows builds lack the root's rustls feature unification.
+# Use AWS-LC's bundled objects when NASM is unavailable.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 semver = { version = "1", features = ["serde"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
