@@ -165,8 +165,8 @@ if ($guiInvalidArgument.ExitCode -eq 0 -or
 }
 $muxVersion = $null
 if ($muxBinary) {
-    $muxVersion = & $muxBinary --version
-    if ($LASTEXITCODE -ne 0 -or $muxVersion -notmatch '^zmux \S+ \(protocol \d+\)$') {
+    $muxVersion = ((& $muxBinary --version | Out-String).Trim() -replace "`r", "")
+    if ($LASTEXITCODE -ne 0 -or $muxVersion -notmatch '(?m)^zmux \S+ \(protocol \d+\)$') {
         throw "$muxBinary --version failed its CLI smoke test"
     }
 }
