@@ -167,7 +167,14 @@ jobs:
       - name: Test the Windows installation script
         if: runner.os == 'Windows'
         shell: powershell
-        run: .\scripts\test-install-windows.ps1
+        run: |
+          try {
+            .\scripts\test-install-windows.ps1
+          } catch {
+            # As an annotation, on one line, so that the run's page says why.
+            Write-Host "::error::$("$_" -replace '\r?\n', '%0A')"
+            exit 1
+          }
       - name: Install the package
         run: scripts/test-package.sh install target/package "$TARGET" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

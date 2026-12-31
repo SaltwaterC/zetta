@@ -163,11 +163,13 @@ try {
     Assert-FileContents $installedPty $initialHelper "same-marker install replaced the helper"
     Assert-UserPathEntries ($unrelatedUserPathEntries + $installDirectory) "same-marker install changed user PATH entries"
 
-    # An unmarked installation is legacy revision 1 and must receive the fix.
+    # An unmarked installation counts as revision 1: its helper is kept while
+    # that is the current revision, and replaced once it no longer is.
     Remove-Item -LiteralPath $installedPtyVersion -Force
     Set-SourceGeneration "migration-helper"
+    $migratedHelper = if ($sourceRevision -eq "1") { $initialHelper } else { "pty-migration-helper" }
     Assert-InstallerSucceeded (Invoke-Installer) "marker migration failed"
-    Assert-FileContents $installedPty "pty-migration-helper" "marker migration retained the legacy helper"
+    Assert-FileContents $installedPty $migratedHelper "marker migration left the wrong helper"
     Assert-FileContents $installedPtyVersion $sourceRevision "marker migration did not backfill the marker"
 
     # A marker mismatch is the deliberate replacement path.
@@ -203,8 +205,6 @@ try {
         Set-SourceGeneration "ordinary-change"
         Assert-InstallerSucceeded (Invoke-Installer) "locked-generation install failed"
         Assert-FileContents $installedPty "pty-replacement" "ordinary install replaced a compatible helper"
-        Assert-FileContents $staleOld "locked-old-helper" "ordinary install touched a locked .old helper"
-        Assert-FileContents $staleNew "locked-new-helper" "ordinary install touched a locked .new helper"
         Assert-FileContents (Join-Path $installDirectory "zetta.exe") "zetta-ordinary-change" "ordinary install did not update the application"
         Assert-FileContents (Join-Path $installDirectory "zcopy.exe") "zcopy-ordinary-change" "ordinary install did not replace zcopy"
         Assert-FileContents (Join-Path $installDirectory "zpaste.exe") "zpaste-ordinary-change" "ordinary install did not replace zpaste"
@@ -216,6 +216,9 @@ try {
             $staleNewLock.Dispose()
         }
     }
+    # Readable only now that this test has let go of them.
+    Assert-FileContents $staleOld "locked-old-helper" "ordinary install touched a locked .old helper"
+    Assert-FileContents $staleNew "locked-new-helper" "ordinary install touched a locked .new helper"
 
     Assert-InstallerSucceeded (Invoke-Installer "InstallBinary" $false) "clipboard-disabled install failed"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $installDirectory "zcopy.exe"))) "clipboard-disabled install left zcopy"
