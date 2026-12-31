@@ -30,11 +30,22 @@ fn spawn_exiting_with(
         command.args([
             "/d",
             "/c",
-            &format!("ping -n 1 127.0.0.1 >nul & exit {code}"),
+            &format!("ping -n 2 127.0.0.1 >nul & exit {code}"),
         ]);
         command
     };
-    (pair.slave.spawn_command(command).unwrap(), pair.master)
+    let child = pair.slave.spawn_command(command).unwrap();
+    // ConPTY asks its terminal where the cursor is and what it is, and holds
+    // the child back until it hears: for three seconds, or for ever on an older
+    // Windows. The session loop answers it; nothing here would.
+    #[cfg(windows)]
+    {
+        let mut writer = pair.master.take_writer().unwrap();
+        std::io::Write::write_all(&mut writer, b"\x1b[1;1R\x1b[?61c").unwrap();
+        // Closing the input is not part of the test either.
+        std::mem::forget(writer);
+    }
+    (child, pair.master)
 }
 
 #[test]
