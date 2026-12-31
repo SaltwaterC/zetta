@@ -145,6 +145,9 @@ make lint
 make check-platforms    # compile for the other systems, where possible
 ```
 
+GitHub runs the tests and lint on Linux, macOS and Windows for every push to
+`main` and every pull request, unless only guides changed.
+
 Tests run at low priority so your computer stays usable. `TEST_CRATE_JOBS`,
 `TEST_BUILD_JOBS` and `TEST_THREADS` change how much they use.
 

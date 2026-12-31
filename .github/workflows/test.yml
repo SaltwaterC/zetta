@@ -1,0 +1,106 @@
+# Lints and tests every change on Linux, macOS and Windows: on each push to main
+# and each pull request. The release workflow (release.yml) only builds and
+# installs packages, so this is what says that a commit is fit to tag.
+#
+# It needs no secret. Actions are pinned to commits. Only downloaded and
+# compiled dependencies are cached, and only main writes the cache: a release
+# never reads it.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "*.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push is the one worth waiting for.
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Every crate under crates/ builds into a directory of its own. Debug
+  # information would take most of the runner's disk, and incremental builds
+  # only pay off on the next build, which a runner never makes.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: ${{ matrix.task }} (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [Linux, macOS, Windows]
+        task: [Lint, Test]
+        include:
+          - { system: Linux, runner: ubuntu-24.04 }
+          - { system: macOS, runner: macos-15 }
+          - { system: Windows, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      # Windows only: some fixtures would otherwise be checked out as CRLF.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Install the build dependencies
+        run: |
+          case $RUNNER_OS in
+            # The shells are for the tests of their integration, which skip a
+            # shell that is not there.
+            Linux)
+              ./scripts/init --yes
+              sudo apt-get install --yes --no-install-recommends zsh fish desktop-file-utils
+              # zsh loads no completions while others can write to where they
+              # are, as they can on this image.
+              # compaudit fails when it finds any.
+              { zsh -fc 'autoload -Uz compaudit && compaudit' 2>/dev/null || true; } |
+                xargs -r sudo chmod go-w
+              ;;
+            macOS)
+              xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+              rustup toolchain install
+              ;;
+            Windows)
+              rustup toolchain install
+              command -v make || choco install make --yes --no-progress
+              ;;
+          esac
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.task }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: ${{ matrix.task }}
+        run: |
+          make=(make)
+          # It finds the Visual Studio tools first.
+          [ "$RUNNER_OS" != Windows ] ||
+            make=(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-windows.ps1)
+          # The default is a short name on another drive, C:\Users\RUNNER~1\...,
+          # which people's own temporary directories are not.
+          [ "$RUNNER_OS" != Windows ] || export TEMP=$RUNNER_TEMP TMP=$RUNNER_TEMP
+          case ${{ matrix.task }}-$RUNNER_OS in
+            # With X11, as releases are built. check-features covers each
+            # display server alone.
+            Lint-Linux) goals=(fmt lint check-features X11=1) ;;
+            Lint-*) goals=(lint) ;;
+            Test-*) goals=(test X11=1) ;;
+          esac
+          "${make[@]}" "${goals[@]}" 2>&1 | tee "$RUNNER_TEMP/output.txt"
+      - name: Say what failed
+        if: failure()
+        run: scripts/ci-annotate.sh "$RUNNER_TEMP/output.txt"

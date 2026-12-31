@@ -7,7 +7,9 @@
 2. Write what users will notice, and anything they have to do before they
    update, in `docs/release-notes/VERSION.md`. The release shows it above the
    notes GitHub generates.
-3. Tag the commit `vVERSION` and push the tag. `main` is the branch stable
+3. Check that the **Tests** workflow passed for the commit; the release doesn't
+   run them.
+4. Tag the commit `vVERSION` and push the tag. `main` is the branch stable
    releases are made from, so a version without a suffix is refused unless its
    commit is on `main`. A beta can be tagged on any branch.
 
