@@ -606,7 +606,7 @@ has the previous release update itself to the new one on every system. A
 version that is not newer than what its channel offers is refused before
 anything is published.
 
-The workflow's header lists the repository variable and secrets it needs.
+The workflow's header lists the variable and secrets it needs.
 Started by hand from the Actions tab on a branch, it only builds and tries the
 packages.
 
@@ -646,9 +646,9 @@ zetta_release=crates/zetta_release/target/release/zetta-release
 
 Each key file holds both private keys and is created readable by its owner
 alone. Join the two printed lines with a comma into the
-`ZETTA_RELEASE_PUBLIC_KEYS` repository variable, store the contents of
-`release-1.json` as the `ZETTA_RELEASE_SIGNING_KEY` secret of the `release`
-environment, and move
+`ZETTA_RELEASE_PUBLIC_KEYS` variable of the repository's `release` environment,
+store the contents of `release-1.json` as that environment's
+`ZETTA_RELEASE_SIGNING_KEY` secret, and move
 `release-2.json` to cold storage. Delete both key files from the machine they
 were made on once they are stored.
 

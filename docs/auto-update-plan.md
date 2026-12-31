@@ -43,8 +43,8 @@ inventory in the manifest.
   `zmux --upgrade`, exactly as after `make install`; windows keep the old
   version until reopened.
 - **Trusted keys.** A list embedded at build time from
-  `ZETTA_RELEASE_PUBLIC_KEYS`, a repository variable in the release workflow;
-  any key in it verifies a manifest. The build requires at least two distinct
+  `ZETTA_RELEASE_PUBLIC_KEYS`, a variable of the `release` environment on
+  GitHub; any key in it verifies a manifest. The build requires at least two distinct
   keys, so there is always an offline spare to rotate to; the procedure is in
   `installation.md` under "Signing keys". Builds without the variable refuse
   to update rather than trust an unverified manifest. A manifest is signed by

@@ -13,14 +13,14 @@
 # There is deliberately no checksum file, which would authenticate nothing, and
 # no build provenance attestation, whose signature is classical only.
 #
-# Needs, in the repository settings:
+# Needs, in the repository settings, an environment `release` limited to v*
+# tags, with
 #   - variable ZETTA_RELEASE_PUBLIC_KEYS: the lines `zetta-release keygen`
 #     printed, joined with commas. At least two: the build refuses fewer. Built
 #     into every package, so an installed Zetta trusts every key in it.
-#   - environment `release`, limited to v* tags, with secrets
-#       ZETTA_RELEASE_SIGNING_KEY: the key file of the one key in that list that
-#         releases are signed with now. The others stay offline.
-#       SHIP_TOKEN: a ShipStatic API key, for the update site.
+#   - secret ZETTA_RELEASE_SIGNING_KEY: the key file of the one key in that list
+#     that releases are signed with now. The others stay offline.
+#   - secret SHIP_TOKEN: a ShipStatic API key, for the update site.
 #
 # Actions are pinned to commits, nothing is cached between runs, and no job
 # holds more than one of: the signing key, the site's key, write access.
@@ -43,6 +43,28 @@ defaults:
     shell: bash
 
 jobs:
+  # The builds run outside the environment, which keeps its secrets away from
+  # everything they execute, so the public keys are handed to them from here.
+  keys:
+    name: Release keys
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    outputs:
+      public: ${{ steps.keys.outputs.public }}
+    steps:
+      - name: Read the public keys
+        id: keys
+        env:
+          PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+        run: |
+          [ -n "$PUBLIC_KEYS" ] || {
+            echo "::error::the release environment has no ZETTA_RELEASE_PUBLIC_KEYS variable"
+            exit 1
+          }
+          echo "public=$PUBLIC_KEYS" >>"$GITHUB_OUTPUT"
+
   check:
     name: Check
     runs-on: ubuntu-24.04
@@ -60,18 +82,12 @@ jobs:
           filter: blob:none
       - name: Check that the tag matches the version
         id: version
-        env:
-          PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           echo "version=$version" >>"$GITHUB_OUTPUT"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             [ "$GITHUB_REF_NAME" = "v$version" ] || {
               echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml has version $version"
-              exit 1
-            }
-            [ -n "$PUBLIC_KEYS" ] || {
-              echo "::error::the ZETTA_RELEASE_PUBLIC_KEYS repository variable is not set"
               exit 1
             }
             case $version in
@@ -100,7 +116,9 @@ jobs:
   package:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    needs: check
+    needs: [keys, check]
+    # Without a tag there are no keys to wait for, and the packages have none.
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.keys.result != 'failure' }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -115,17 +133,13 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.check.outputs.version }}
-      ZETTA_RELEASE_PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+      ZETTA_RELEASE_PUBLIC_KEYS: ${{ needs.keys.outputs.public }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: true
-      # An empty variable is not an unset one, and the build refuses it.
-      - name: Build without release keys if there are none
-        if: vars.ZETTA_RELEASE_PUBLIC_KEYS == ''
-        run: echo "::warning::no ZETTA_RELEASE_PUBLIC_KEYS; these packages cannot update"
       - name: Install the build dependencies
         run: |
           case $RUNNER_OS in
@@ -139,6 +153,7 @@ jobs:
       - name: Build the packages
         if: runner.os != 'Windows'
         run: |
+          # The build refuses an empty list; none at all is a build without keys.
           [ -n "$ZETTA_RELEASE_PUBLIC_KEYS" ] || unset ZETTA_RELEASE_PUBLIC_KEYS
           make package RELEASE=1 PACKAGE_TARGET="$TARGET"
       - name: Build the installer
