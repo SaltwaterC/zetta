@@ -3,7 +3,8 @@
 # https://zetta.saltwaterc.net. docs/installation.md ("Publishing a release")
 # is how to use it.
 #
-# Pushing a v* tag releases it. Started by hand from the Actions tab, it builds
+# Pushing a v* tag releases it: a prerelease from any branch, and a stable
+# release only from main. Started by hand from the Actions tab, it builds
 # and tries the packages, and on a branch it stops there.
 #
 # The packages are authenticated by the release manifest: `zetta-release`
@@ -54,6 +55,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The history, without its files, to tell what main contains.
+          fetch-depth: 0
+          filter: blob:none
       - name: Check that the tag matches the version
         id: version
         env:
@@ -70,6 +74,15 @@ jobs:
               echo "::error::the ZETTA_RELEASE_PUBLIC_KEYS repository variable is not set"
               exit 1
             }
+            case $version in
+              *-*) ;;
+              *)
+                git merge-base --is-ancestor HEAD origin/main || {
+                  echo "::error::$version is a stable release, and those are made from main; $GITHUB_REF_NAME is not on it"
+                  exit 1
+                }
+                ;;
+            esac
           fi
       - name: Test and build the release signing tool
         run: |

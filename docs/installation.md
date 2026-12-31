@@ -594,7 +594,9 @@ build. `check_for_updates` is still accepted in `config.json`, and ignored.
    follows, and commit both. A version with a suffix, like `0.2.0-beta1`, is
    released on the beta channel. Suffixes are compared as text, so `beta10`
    would be older than `beta2`; from the tenth on, write `beta.10`.
-2. Tag the commit `vVERSION` and push the tag.
+2. Tag the commit `vVERSION` and push the tag. `main` is the branch stable
+   releases are made from, so a version without a suffix is refused unless its
+   commit is on `main`. A beta can be tagged on any branch.
 
 `.github/workflows/release.yml` does the rest. It builds the Linux, macOS and
 Windows packages and installs each on its own system, signs the manifest, and
