@@ -16,7 +16,7 @@
 //!
 //! What this does not change: on Windows a process running as the same user can
 //! read another's memory, and so either daemon's copy of the state (see
-//! `docs/background-sessions.md`). It closes the file, which any process could
+//! `docs/internals/session-security.md`). It closes the file, which any process could
 //! read or rewrite without even that, and which outlived a failed upgrade.
 
 use std::{

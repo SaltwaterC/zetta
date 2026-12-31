@@ -152,7 +152,7 @@ switch ($nativeArchitecture) {
         Write-Warning ('This is an ARM64 machine. Zetta''s Windows build scripts use the x64 MSVC ' +
             'toolchain, so it builds an x64 Zetta that runs under emulation.')
     }
-    default { throw "$nativeArchitecture Windows is not a supported development host; see docs/installation.md" }
+    default { throw "$nativeArchitecture Windows is not a supported development host; see docs/building.md" }
 }
 
 $windowsVersion = [Environment]::OSVersion.Version

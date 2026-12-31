@@ -1,7 +1,6 @@
 # Builds Zetta for Linux, macOS and Windows, publishes a GitHub release holding
 # the packages, and then points installed copies at it through the update site,
-# https://zetta.saltwaterc.net. docs/installation.md ("Publishing a release")
-# is how to use it.
+# https://zetta.saltwaterc.net. docs/releasing.md is how to use it.
 #
 # Pushing a v* tag releases it: a prerelease from any branch, and a stable
 # release only from main. Started by hand from the Actions tab, it builds

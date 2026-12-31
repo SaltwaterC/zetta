@@ -11,7 +11,7 @@ build; do not edit the lockfile's version by hand.
 
 A version with a prerelease suffix, like `0.1.0-beta0`, is released on the beta
 channel and any other on the stable one; see
-[Publishing a release](installation.md#publishing-a-release).
+[Publishing a release](releasing.md).
 
 Crates under `crates/` keep independently maintained package versions, including
 forks that happen to have the same version as Zetta. Compatibility and format

@@ -3,7 +3,7 @@
 //! The endpoint token authenticates the channel, not the caller: every process
 //! running as the user can read it. That is enough for an unprotected tab,
 //! which any such process could attach anyway. A protected session is meant to
-//! hold against other same-user code (`docs/background-sessions.md`), and a
+//! hold against other same-user code (`docs/internals/session-security.md`), and a
 //! window that typed whatever the socket sent into the active pane, or opened
 //! panes beside it, would be a deputy straight across that boundary.
 //!

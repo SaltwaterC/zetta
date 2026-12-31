@@ -514,8 +514,12 @@ as separate artifacts associated with the JSON report.
 - Preserve cross-platform behavior. Avoid assuming Unix paths, shells, or
   environment variables in shared code.
 - Avoid broad dependency or `Cargo.lock` updates unless required by the task.
-- Update `README.md` and example configuration/keymap files when user-visible
-  behavior, installation steps, or defaults change.
+- When user-visible behavior, installation steps, or defaults change, update the
+  guide in `docs/` that covers them and the example configuration/keymap files.
+  Guides say what to do and what to expect, briefly; how it works and why goes in
+  `docs/internals/` or the module's `//!`, and what was fixed goes in the commit
+  message. `README.md` is only an introduction: change it when what it already
+  says is no longer true, not to announce a feature.
 - Prefer the `cfg` aliases `build.rs` emits over respelling a repeated
   platform/feature predicate: `linux_like` for
   `any(target_os = "linux", target_os = "freebsd")`, `drawn_window_controls`

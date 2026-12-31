@@ -2,7 +2,7 @@
 
 Status: implemented, in a simpler form than proposed. `src/auto_update/`,
 `crates/zetta_release` and `.github/workflows/release.yml` are what exists, and
-[installation.md](installation.md#updating-a-release-installation) describes it.
+[installation.md](../installation.md#updating) describes it.
 What was decided differently is under "Decisions" below; from "Recommendation"
 on, this is the original proposal, kept for its reasoning. Not built: a
 session-preserving restart, downloading before the user asks, and the owned-file
@@ -46,7 +46,7 @@ inventory in the manifest.
   `ZETTA_RELEASE_PUBLIC_KEYS`, a variable of the `release` environment on
   GitHub; any key in it verifies a manifest. The build requires at least two distinct
   keys, so there is always an offline spare to rotate to; the procedure is in
-  `installation.md` under "Signing keys". Builds without the variable refuse
+  [Releasing](../releasing.md#signing-keys). Builds without the variable refuse
   to update rather than trust an unverified manifest. A manifest is signed by
   one key, and a rotation release is signed by the spare, which every installed
   build already trusts.

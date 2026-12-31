@@ -108,7 +108,7 @@ case $os in
             -File "$(cygpath -w "$root/scripts/init-windows.ps1")" "$@"
         ;;
     Linux | Darwin) ;;
-    *) fail "$os is not a supported development host; see docs/installation.md" ;;
+    *) fail "$os is not a supported development host; see docs/building.md" ;;
 esac
 
 machine=$(uname -m)
