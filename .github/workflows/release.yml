@@ -227,7 +227,7 @@ jobs:
             --version "$VERSION" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
             --base-url "$releases/download/$GITHUB_REF_NAME" \
             --release-notes "$releases/tag/$GITHUB_REF_NAME" \
-            --output zetta-update.json packages/*
+            --output zetta-update.json packages/zetta-*
           tool/zetta-release verify --public-keys "$PUBLIC_KEYS" zetta-update.json
       # Before anything is published, because it refuses a version that is not
       # newer than the one its channel offers.

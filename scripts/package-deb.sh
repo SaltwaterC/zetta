@@ -75,7 +75,7 @@ Architecture: $architecture
 Maintainer: Zetta <noreply@github.com>
 Installed-Size: $(du -ks "$root/usr" | cut -f1)
 Depends: $linked, $loaded
-Recommends: mesa-vulkan-drivers, libegl1
+Recommends: mesa-vulkan-drivers, libegl1, ca-certificates
 Suggests: xdg-desktop-portal
 Section: x11
 Priority: optional

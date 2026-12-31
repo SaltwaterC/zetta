@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Linux package of a user install: the zetta.app directory a user install
-# lives in, plus the marker that lets `zetta update` replace it.
+# lives in, plus the marker that lets `zetta update` replace it. Beside it goes
+# install.sh, which installs that package and no other.
 #
 #   scripts/package-release.sh BUILD_DIR TARGET VERSION OUTPUT_DIR BINARY...
 #
@@ -42,6 +43,9 @@ done
 install -Dm644 resources/linux/Zetta.desktop "$app/share/applications/Zetta.desktop"
 install -Dm644 assets/icons/zetta-terminal-icon-128.png "$app/share/icons/hicolor/128x128/apps/Zetta.png"
 install -Dm644 assets/icons/zetta-terminal-icon-512.png "$app/share/icons/hicolor/512x512/apps/Zetta.png"
+# What install.sh runs to set up the user's account.
+install -Dm755 scripts/install-desktop-entry.sh "$app/share/zetta/install-desktop-entry.sh"
+install -Dm755 scripts/install-user-path.sh "$app/share/zetta/install-user-path.sh"
 sh scripts/write-release-marker.sh "$app/.zetta-release.json" 1 "$target" "$version"
 
 mkdir -p "$output_dir"
@@ -49,3 +53,11 @@ archive="$output_dir/zetta-$version-$target.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
 	-C "$staging" -cf - zetta.app | gzip -9n >"$archive"
 echo "$archive"
+
+# The installer of exactly this package.
+installer="$output_dir/install.sh"
+sed -e "s|^version=\$|version=$version|" -e "s|^target=\$|target=$target|" \
+	-e "s|^sha512=\$|sha512=$(sha512sum <"$archive" | cut -d ' ' -f 1)|" \
+	scripts/install.sh >"$installer"
+chmod 755 "$installer"
+echo "$installer"

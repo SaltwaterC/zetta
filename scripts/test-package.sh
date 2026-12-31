@@ -58,8 +58,13 @@ case "$target" in
 
 	app="$HOME/.local/zetta.app"
 	rm -rf "$app"
-	mkdir -p "$HOME/.local"
-	tar -xzf "$package.tar.gz" -C "$HOME/.local"
+	if [ "$mode" = install ]; then
+		sh "$directory/install.sh" --package "$package.tar.gz"
+		is_version "$HOME/.local/bin/zetta" "$version"
+	else
+		mkdir -p "$HOME/.local"
+		tar -xzf "$package.tar.gz" -C "$HOME/.local"
+	fi
 	is_version "$app/bin/zetta" "$version"
 
 	if [ "$mode" = update ]; then

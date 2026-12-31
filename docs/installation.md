@@ -14,10 +14,31 @@ To build Zetta yourself instead, start at
   sudo apt install ./zetta-VERSION-x86_64-unknown-linux-gnu.deb
   ```
 
-- **Other Linux, x86-64** (glibc 2.35 or newer): unpack the `.tar.gz` into
-  `~/.local`, which creates `~/.local/zetta.app`, and link
-  `~/.local/zetta.app/bin/zetta` from a directory on `PATH`. It needs
-  libxkbcommon, the Wayland client library and a Vulkan driver.
+- **Linux, for the current user** (x86-64, glibc 2.35 or newer): run the
+  release's `install.sh`. It needs no root, neither now nor to update.
+
+  ```sh
+  curl -fsSL https://github.com/SaltwaterC/zetta/releases/latest/download/install.sh | sh
+  ```
+
+  For a beta, or any other particular release, use that release's own script:
+  `https://github.com/SaltwaterC/zetta/releases/download/vVERSION/install.sh`.
+
+  It leaves what a user-local `make install` leaves: `~/.local/zetta.app`, links
+  to its programs in `~/.local/bin`, a menu entry, and `~/.local/bin` on `PATH`
+  (see [User-local shell PATH setup](#user-local-shell-path-setup)). A program
+  of yours that has the name of one of Zetta's in `~/.local/bin` is left alone.
+  An installation that is already there is replaced and kept in
+  `~/.local/.zetta.app.previous`, including one made with `make install`.
+
+  The libraries Zetta needs are not installed for you: fontconfig, ALSA,
+  libxkbcommon with its X11 library, the Wayland client library, and the Vulkan
+  loader with a driver. The script says what is missing.
+
+  To install without downloading twice or without a network, get the `.tar.gz`
+  of the same release too and pass it with `--package FILE` (`-p`). To remove
+  Zetta, pass `--uninstall` (`-u`), after `sh -s --` if you pipe the script; your
+  configuration stays.
 - **macOS, Apple Silicon**: open the `.dmg` and drag Zetta to Applications. The
   application is not signed with an Apple Developer ID, so macOS refuses to open
   it the first time. Allow it in System Settings > Privacy & Security, with
@@ -600,7 +621,8 @@ build. `check_for_updates` is still accepted in `config.json`, and ignored.
 
 `.github/workflows/release.yml` does the rest. It builds the Linux, macOS and
 Windows packages and installs each on its own system, signs the manifest, and
-publishes everything as a GitHub release. It then deploys the manifest to the
+publishes everything as a GitHub release, together with an `install.sh` that
+installs that release's Linux package. It then deploys the manifest to the
 update site, which is what makes `zetta update` see the release, and finally
 has the previous release update itself to the new one on every system. A
 version that is not newer than what its channel offers is refused before

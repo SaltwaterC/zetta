@@ -95,15 +95,15 @@ fn linux_desktop_entry_matches_app_id() {
         desktop_entry
             .contains("[Desktop Action new-window]\nName=New Window\nExec=zetta --new-window\n")
     );
-    assert!(makefile.contains("-e \"s|^Exec=[^[:space:]]*\\(.*\\)$$|Exec=$(BINDIR)/zetta\\1|\""));
-    assert!(makefile.contains("desktop_source=\"$$desktop_entry\""));
-    assert!(makefile.contains("ZETTA MANAGED PROFILE GROUPS BEGIN"));
-    assert!(
-        makefile.contains(
-            "test -f \"$$desktop_entry\" && cmp -s \"$$desktop_tmp\" \"$$desktop_entry\""
-        )
-    );
-    assert!(makefile.contains("mv -f \"$$desktop_tmp\" \"$$desktop_entry\""));
-    assert!(!makefile.contains("-e 's|^Exec=zetta$$|Exec=$(BINDIR)/zetta|'"));
-    assert!(!makefile.contains("-e 's|^Exec=.*|Exec=$(BINDIR)/zetta|'"));
+    // What it does to an entry is tested by scripts/test-install.sh.
+    let installer = include_str!("../../scripts/install-desktop-entry.sh");
+    assert!(makefile.contains(
+        "sh scripts/install-desktop-entry.sh \"resources/linux/$(APP_ID).desktop\" \"$(BINDIR)/zetta\""
+    ));
+    assert!(installer.contains("-e \"s|^Exec=[^[:space:]]*\\(.*\\)$|Exec=$zetta\\1|\""));
+    assert!(installer.contains("ZETTA MANAGED PROFILE ACTIONS BEGIN"));
+    assert!(installer.contains("ZETTA MANAGED PROFILE GROUPS BEGIN"));
+    assert!(installer.contains("source=$entry"));
+    assert!(installer.contains("[ -f \"$entry\" ] && cmp -s \"$new\" \"$entry\""));
+    assert!(installer.contains("mv -f \"$new\" \"$entry\""));
 }

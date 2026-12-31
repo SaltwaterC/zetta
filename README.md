@@ -270,7 +270,8 @@ well as the updated local client.
 ## Install
 
 Packages for Debian and Ubuntu (x86-64), macOS (Apple Silicon) and Windows (x64)
-are on the [releases page](https://github.com/SaltwaterC/zetta/releases); see
+are on the [releases page](https://github.com/SaltwaterC/zetta/releases). On
+Linux, `install.sh` installs a release for the current user, without root; see
 [installing a release](docs/installation.md#installing-a-release). An
 installation made from one updates itself with `zetta update`.
 
