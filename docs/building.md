@@ -61,7 +61,8 @@ Set any of these to `0` on both `make build` and `make install`:
 | `SYNTAX_HIGHLIGHTING` | Colours in the built-in `vi` |
 | `SELF_UPDATE` | `zetta update` and the update check |
 
-`X11=1` adds X11 support on Linux, which is Wayland only by default.
+`X11=1` adds X11 support on Linux, which is Wayland only by default. Releases are
+built with it.
 
 For a locked-down build with no serial, network tools or notifications:
 

@@ -4,7 +4,10 @@
    follows, and commit both. A version with a suffix, like `0.2.0-beta1`, is
    released on the beta channel. Suffixes are compared as text, so `beta10`
    would be older than `beta2`; from the tenth on, write `beta.10`.
-2. Tag the commit `vVERSION` and push the tag. `main` is the branch stable
+2. If people have to know something before they update, write it in
+   `docs/release-notes/VERSION.md`. The release shows it above the notes GitHub
+   generates.
+3. Tag the commit `vVERSION` and push the tag. `main` is the branch stable
    releases are made from, so a version without a suffix is refused unless its
    commit is on `main`. A beta can be tagged on any branch.
 

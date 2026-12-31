@@ -87,7 +87,13 @@ warn_about_missing_libraries() {
 	for library in libwayland-client.so.0 libvulkan.so.1; do
 		case $libraries in
 		*"$library"*) ;;
-		*) echo "Zetta needs $library to open a window; install it with your package manager." ;;
+		*)
+			case $library in
+			libwayland-*) purpose='open a window on Wayland' ;;
+			*) purpose='open a window' ;;
+			esac
+			echo "Zetta needs $library to $purpose; install it with your package manager."
+			;;
 		esac
 	done
 }

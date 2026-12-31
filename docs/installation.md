@@ -27,8 +27,8 @@ installs the newest one.
 
 It installs to `~/.local/zetta.app`, links the programs into `~/.local/bin`, and
 adds a menu entry. If a library is missing, it says which and installs nothing.
-You need fontconfig, ALSA, libxkbcommon with its X11 library, the Wayland client
-library, and Vulkan with a driver.
+You need fontconfig, ALSA, libxkbcommon with its X11 library, and Vulkan with a
+driver. A Wayland session also needs the Wayland client library.
 
 | Option | Does |
 | --- | --- |
