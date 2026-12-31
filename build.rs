@@ -116,10 +116,14 @@ fn emit_cfg_aliases() {
         // bind port 69.
         println!("cargo::rustc-cfg=tftp_setcap");
     }
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+    if feature_enabled("SELF_UPDATE")
+        && matches!(
+            env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("linux" | "macos" | "windows")
+        )
+    {
         // `zetta update`: the platforms whose installation the updater knows
-        // how to replace. macOS and Windows installs need a helper outside the
-        // files being replaced, which is not built yet.
+        // how to replace, in builds that want it.
         println!("cargo::rustc-cfg=self_update");
     }
     if feature_enabled("HTTP_SERVER") || feature_enabled("TFTP_SERVER") {

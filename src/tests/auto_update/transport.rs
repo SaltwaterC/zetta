@@ -53,14 +53,14 @@ impl HttpClient for FakeHttp {
 }
 
 fn package_for(body: &[u8]) -> Package {
-    let sha256 = Sha256::digest(body)
+    let sha512 = Sha512::digest(body)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
     Package {
         url: "https://example.com/zetta.tar.gz".to_owned(),
         size: body.len() as u64,
-        sha256,
+        sha512,
         layout: 1,
     }
 }
@@ -91,9 +91,9 @@ fn a_package_matching_its_size_and_hash_is_written() {
 fn a_package_with_another_hash_is_refused() {
     let body = b"package bytes".to_vec();
     let mut package = package_for(&body);
-    package.sha256 = "00".repeat(32);
+    package.sha512 = "00".repeat(64);
     let (_directory, result) = download_to_temp(&FakeHttp::ok(&body), &package);
-    assert!(format!("{:#}", result.unwrap_err()).contains("SHA-256"));
+    assert!(format!("{:#}", result.unwrap_err()).contains("SHA-512"));
 }
 
 #[test]

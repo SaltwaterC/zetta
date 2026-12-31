@@ -59,6 +59,8 @@ pub(crate) enum ConfigSetting {
     HttpServerPort,
     #[cfg(feature = "tftp-server")]
     TftpServerPort,
+    #[cfg(self_update)]
+    CheckForUpdates,
 }
 
 /// Every setting this build has, in no meaningful order: what the page draws
@@ -101,6 +103,8 @@ pub(crate) const ALL_SETTINGS: &[ConfigSetting] = &[
     ConfigSetting::HttpServerPort,
     #[cfg(feature = "tftp-server")]
     ConfigSetting::TftpServerPort,
+    #[cfg(self_update)]
+    ConfigSetting::CheckForUpdates,
 ];
 
 /// Where a setting lives in the file, and what kind of value it is.
@@ -617,6 +621,11 @@ impl ConfigSetting {
             Self::ForwardAgent => (
                 &["sessions", "remote", "forward_agent"],
                 switch!(remote_session_forward_agent, default false),
+            ),
+            #[cfg(self_update)]
+            Self::CheckForUpdates => (
+                &["check_for_updates"],
+                switch!(check_for_updates, default true),
             ),
             #[cfg(feature = "http-server")]
             Self::HttpServerPort => (

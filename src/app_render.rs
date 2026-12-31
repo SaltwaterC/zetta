@@ -420,7 +420,20 @@ impl Zetta {
         content: gpui::Div,
         colors: &ThemeColors,
         handle: &WeakEntity<Zetta>,
+        #[cfg_attr(
+            not(self_update),
+            expect(
+                unused_variables,
+                reason = "only the update banner reads application state"
+            )
+        )]
+        cx: &App,
     ) -> gpui::Div {
+        #[cfg(self_update)]
+        let content = content.when_some(
+            Self::render_update_banner(colors, handle, cx),
+            |content, banner| content.child(feedback_row(colors, banner)),
+        );
         let dismiss_configuration_handle = handle.clone();
         let content = content
             .when(self.project_needing_approval().is_some(), |content| {
@@ -573,7 +586,7 @@ impl Zetta {
             cx,
         );
         let column = div().size_full().flex().flex_col().child(chrome);
-        self.render_feedback_banners(column, colors, &handle)
+        self.render_feedback_banners(column, colors, &handle, cx)
             .child(
                 div()
                     .flex_1()

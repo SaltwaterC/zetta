@@ -122,6 +122,19 @@ pub fn verify_envelope(envelope: &[u8], keys: &[TrustedKey]) -> Result<Verified>
     })
 }
 
+/// The payload `envelope` carries, without checking a signature.
+///
+/// Only for assembling the update site, which has to tell which of two
+/// manifests is newer and may hold one signed by a key since retired. Nothing
+/// that acts on a release may use this: [`verify_envelope`] is for that.
+pub fn unverified_payload(envelope: &[u8]) -> Result<Vec<u8>> {
+    let envelope: Envelope =
+        serde_json::from_slice(envelope).context("not a signed release manifest")?;
+    BASE64
+        .decode(&envelope.payload)
+        .context("the release manifest payload is not base64")
+}
+
 /// A release signing key: an Ed25519 key and an ML-DSA-87 key, always used
 /// together.
 pub struct SigningKey {

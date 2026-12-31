@@ -1,21 +1,37 @@
 # Automatic updates: proposed design
 
-Status: prototype. `zetta update` implements discovery, verification and
-activation for Linux user installs from the command line (`src/auto_update/`),
-with packaging (`make package`), manifest signing
-(`zetta-release`, in `crates/zetta_release`) and a draft-release workflow
-(`.github/workflows/release.yml`). The background check, in-window prompt,
-session-preserving restart, macOS and Windows activation, and the complete
-owned-file inventory in the manifest are not built yet. Where the prototype
-simplifies this design it is noted under "Prototype decisions" below.
+Status: implemented, in a simpler form than proposed. `src/auto_update/`,
+`crates/zetta_release` and `.github/workflows/release.yml` are what exists, and
+[installation.md](installation.md#updating-a-release-installation) describes it.
+What was decided differently is under "Decisions" below; from "Recommendation"
+on, this is the original proposal, kept for its reasoning. Not built: a
+session-preserving restart, downloading before the user asks, and the owned-file
+inventory in the manifest.
 
-## Prototype decisions
+## Decisions
 
+- **Where things are.** The proposal kept the manifest on GitHub Releases too.
+  It is on a site of its own instead, `https://zetta.saltwaterc.net`, because
+  `releases/latest` skips prereleases and so cannot serve a beta channel. The
+  packages stay on GitHub.
+- **Channels.** The version decides: a prerelease is on `beta`, anything else on
+  `stable`, for a release and for an installation alike. A stable release is
+  also offered on `beta` unless a newer prerelease is already there.
+- **Package formats.** Each installation is replaced with the kind of package it
+  came from, which its marker records as a layout number: a directory, a macOS
+  bundle, a Debian package or the Windows installer. No separate helper process
+  is needed on Windows, because the installer renames files that are in use.
+- **Hashes.** SHA-512 rather than SHA-256: the signatures reach a package only
+  through its hash, and CNSA 2.0 asks for at least SHA-384.
+- **Background check.** It only reads the manifest. Installing is always
+  `zetta update` in a tab, where output and a password prompt have a place.
 - **Sequence and expiry.** The manifest's sequence is its publication time in
-  Unix seconds; the updater records the sequence it installed in the new
-  generation's `.zetta-update.json` and refuses anything lower.
-- **Installation marker.** `make package` writes `.zetta-release.json` into
-  `zetta.app/`; `make install` never does. Only a marked installation is
+  Unix seconds; the updater records the sequence it installed and refuses
+  anything lower. In a macOS bundle the record is beside it, since a file added
+  to the bundle would break its signature. A Debian installation has none, and
+  relies on versions never going backwards.
+- **Installation marker.** `make package` puts `.zetta-release.json` in
+  what it builds; `make install` never does, and removes one it finds. Only a marked installation is
   updated, unless `--migrate` explicitly converts a `make install` one.
 - **Activation.** The whole `zetta.app` directory is staged beside the
   installed one and exchanged with it in a single `renameat2(RENAME_EXCHANGE)`

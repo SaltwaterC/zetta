@@ -1,5 +1,6 @@
 //! `zetta-release`: creates release signing keys, signs `zetta-update.json`
-//! for a release's packages, and checks a signed one. The release workflow runs
+//! for a release's packages, checks a signed one, and assembles the update site
+//! that serves them. The release workflow runs
 //! it; it is not part of a Zetta package.
 
 use std::process::ExitCode;
@@ -12,6 +13,7 @@ mod private_file;
 #[cfg(not(unix))]
 #[path = "private_file/other.rs"]
 mod private_file;
+mod site;
 
 use args::Command;
 
@@ -36,6 +38,7 @@ fn main() -> ExitCode {
         Command::Keygen(args) => commands::keygen(&args),
         Command::Sign(args) => commands::sign(&args),
         Command::Verify(args) => commands::verify(&args),
+        Command::Site(args) => site::assemble(&args),
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

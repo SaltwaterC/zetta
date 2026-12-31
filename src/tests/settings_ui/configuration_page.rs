@@ -64,7 +64,10 @@ fn every_row_sits_under_a_heading() {
         .iter()
         .filter(|item| matches!(item, ConfigurationItem::Heading(_)))
         .count();
-    let expected = 5 + usize::from(cfg!(feature = "zmux")) + usize::from(cfg!(servers_enabled));
+    let expected = 5
+        + usize::from(cfg!(feature = "zmux"))
+        + usize::from(cfg!(servers_enabled))
+        + usize::from(cfg!(self_update));
     assert_eq!(headings, expected);
     let window = layout.iter().position(|item| {
         matches!(

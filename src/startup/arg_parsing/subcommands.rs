@@ -606,7 +606,7 @@ pub(super) fn parse_update_subcommand(arguments: &[OsString]) -> Result<StartupA
     {
         let _ = arguments;
         anyhow::bail!(
-            "zetta update does not update this platform's installation yet; install new releases the way this one was installed"
+            "zetta update is not included in this build; install new releases the way this one was installed"
         )
     }
 }

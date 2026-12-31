@@ -17,7 +17,7 @@ run_make() {
     make --no-print-directory -C "$repository" OS=Unix UNAME_S="$platform" CARGO_BUILD_JOBS=2 \
         RELEASE="$release" SERIAL=1 HTTP=1 TFTP=1 TFTP_SERVER=1 TFTP_CLIENT=1 \
         NOTIFY=1 CLIPBOARD=1 SYNTAX_HIGHLIGHTING=1 ZMUX=1 \
-        SESSION_PERSISTENCE=1 WORKTREE=1 ZPAGER=1 ZOSH=1 ZOSH_CLIENT=1 ZOSH_SERVER=1 \
+        SESSION_PERSISTENCE=1 WORKTREE=1 ZPAGER=1 ZOSH=1 ZOSH_CLIENT=1 ZOSH_SERVER=1 SELF_UPDATE=1 \
         "$@"
 }
 
@@ -55,7 +55,13 @@ for platform in Linux Darwin; do
             HTTP=0 TFTP_SERVER=0 TFTP_CLIENT=0 NOTIFY=0 CLIPBOARD=0 \
             ZMUX=0 WORKTREE=0 ZPAGER=0 ZOSH_CLIENT=0 ZOSH_SERVER=0
 
+        run_make -n build SELF_UPDATE=0 > "$test_root/plan"
+        if grep -F self-update "$test_root/plan" > /dev/null; then
+            fail "$platform built the updater with SELF_UPDATE=0"
+        fi
         run_make -n build > "$test_root/plan"
+        grep -F self-update "$test_root/plan" > /dev/null ||
+            fail "$platform default build omitted the updater"
         for crate in zntfy ztftp zhttp zclip; do
             grep -F -- "--manifest-path crates/$crate/Cargo.toml --target-dir target" "$test_root/plan" > /dev/null ||
                 fail "$platform build omitted $crate from the shared artifact directory"

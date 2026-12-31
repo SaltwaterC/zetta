@@ -678,7 +678,8 @@ with MesloLGS NF as the font. Common appearance settings include:
   "pane_controls_position": "right",
   "pane_controls_hidden_by_default": false,
   "max_scroll_history_lines": 2147483647,
-  "mouse_clipboard": true
+  "mouse_clipboard": true,
+  "check_for_updates": true
 }
 ```
 
@@ -724,6 +725,12 @@ when the drag ends and pastes on a plain right-click. Set it to `false` to keep
 the mouse away from the clipboard: selecting still works, `Ctrl-C` and
 `Ctrl-Insert` still copy the selection, and right-click opens the context menu.
 The change applies to open panes when the configuration reloads.
+
+`check_for_updates` defaults to `true`, which looks for a newer release while
+Zetta runs and offers it in a banner. Set it to `false` to stop looking;
+`zetta update` works either way. It only matters to an installation made from a
+release package, and builds without the updater ignore it. See
+[Updating a release installation](installation.md#updating-a-release-installation).
 
 The standard font-size shortcuts apply to all terminals. `Ctrl-Alt` variants
 apply only to the active pane, allowing split panes to use independent sizes.

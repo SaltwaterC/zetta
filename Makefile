@@ -14,6 +14,7 @@ ZMUX ?= 1
 SESSION_PERSISTENCE ?= 1
 WORKTREE ?= 1
 ZPAGER ?= 1
+SELF_UPDATE ?= 1
 ZOSH ?= 1
 ZOSH_CLIENT ?= $(ZOSH)
 ZOSH_SERVER ?= $(ZOSH)
@@ -142,7 +143,7 @@ TEST_THREADS ?= 8
 
 # Set any of SERIAL, HTTP, TFTP, TFTP_SERVER, TFTP_CLIENT, NOTIFY, CLIPBOARD,
 # SYNTAX_HIGHLIGHTING, ZMUX, SESSION_PERSISTENCE, WORKTREE, ZPAGER, ZOSH, ZOSH_CLIENT,
-# or ZOSH_SERVER to 0, false, no, or off to omit that capability from the built
+# ZOSH_SERVER, or SELF_UPDATE to 0, false, no, or off to omit that capability from the built
 # binary. ZOSH is a shorthand for disabling both Zosh components.
 # TFTP is a convenient shorthand for disabling both the server and client.
 # Linux and FreeBSD default to Wayland; set X11=1 to include the X11 backend.
@@ -194,6 +195,9 @@ endif
 ifneq ($(call tool_enabled,$(ZOSH_SERVER)),)
 CAPABILITY_FEATURES += zosh-server
 endif
+ifneq ($(call tool_enabled,$(SELF_UPDATE)),)
+CAPABILITY_FEATURES += self-update
+endif
 
 ifeq ($(OS),Windows_NT)
 PLATFORM_FEATURES := windows-gui
@@ -212,7 +216,7 @@ endif
 
 BUILD_FEATURES := $(PLATFORM_FEATURES) $(CAPABILITY_FEATURES)
 
-export SERIAL HTTP TFTP TFTP_SERVER TFTP_CLIENT NOTIFY CLIPBOARD SYNTAX_HIGHLIGHTING ZMUX SESSION_PERSISTENCE WORKTREE ZPAGER ZOSH ZOSH_CLIENT ZOSH_SERVER X11
+export SERIAL HTTP TFTP TFTP_SERVER TFTP_CLIENT NOTIFY CLIPBOARD SYNTAX_HIGHLIGHTING ZMUX SESSION_PERSISTENCE WORKTREE ZPAGER ZOSH ZOSH_CLIENT ZOSH_SERVER SELF_UPDATE X11
 export CARGO_BUILD_JOBS
 
 export CARGO
@@ -832,6 +836,9 @@ endif
 
 install-binary: check-build-binaries
 	mkdir -p "$(MAC_BUNDLE)/Contents/MacOS" "$(BINDIR)"
+# A bundle from a release package is not one once these binaries are in it, and
+# `zetta update` goes by the marker.
+	$(RM) "$(MAC_BUNDLE)/Contents/Resources/.zetta-release.json"
 	$(INSTALL) -m 755 "$(BUILD_TARGET_DIR)/zetta" "$(MAC_BUNDLE)/Contents/MacOS/zetta"
 ifneq ($(call tool_enabled,$(NOTIFY)),)
 	$(INSTALL) -m 755 "$(BUILD_TARGET_DIR)/zntfy" "$(MAC_BUNDLE)/Contents/MacOS/zntfy"
@@ -1014,6 +1021,9 @@ endif
 
 install-binary: check-build-binaries
 	$(INSTALL) -Dm755 "$(BUILD_TARGET_DIR)/zetta" $(BINDIR)/zetta
+# An installation from a release package is not one once these binaries are in
+# it, and `zetta update` goes by the marker.
+	$(RM) $(DESTDIR)$(PREFIX)/.zetta-release.json $(DESTDIR)$(PREFIX)/.zetta-update.json
 ifneq ($(call tool_enabled,$(NOTIFY)),)
 	$(INSTALL) -Dm755 "$(BUILD_TARGET_DIR)/zntfy" $(BINDIR)/zntfy
 else
@@ -1236,17 +1246,25 @@ refresh-desktop-caches:
 		fi; \
 	fi
 
-# A release package for `zetta update`: the user install's zetta.app
-# directory as one archive, in $(PACKAGE_DIR). Release automation runs it with
-# RELEASE=1 on a native runner per target; see scripts/package-release.sh.
-PACKAGE_DIR ?= target/package
-PACKAGE_TARGET ?= $(shell rustc -vV | sed -n 's/^host: //p')
-package: build
-	sh scripts/package-release.sh "$(BUILD_TARGET_DIR)" "$(PACKAGE_TARGET)" "$(VERSION)" "$(PACKAGE_DIR)" $(UNIX_INSTALL_BINARIES)
-
 clean:
 	$(CARGO) clean
 
+endif
+
+# The host's release packages, in $(PACKAGE_DIR): what a release publishes for
+# people to install and for `zetta update`. Release automation runs it with
+# RELEASE=1 on a native runner per target. Each script says what it makes.
+PACKAGE_DIR ?= target/package
+PACKAGE_TARGET ?= $(shell rustc -vV | sed -n 's/^host: //p')
+PACKAGE_ARGS = "$(BUILD_TARGET_DIR)" "$(PACKAGE_TARGET)" "$(VERSION)" "$(PACKAGE_DIR)" $(UNIX_INSTALL_BINARIES)
+package: build
+ifeq ($(OS),Windows_NT)
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -BuildDirectory "$(BUILD_TARGET_DIR)" -Target "$(PACKAGE_TARGET)" -Version "$(VERSION)" -OutputDirectory "$(PACKAGE_DIR)"
+else ifeq ($(UNAME_S),Darwin)
+	sh scripts/package-macos.sh $(PACKAGE_ARGS)
+else
+	sh scripts/package-release.sh $(PACKAGE_ARGS)
+	sh scripts/package-deb.sh $(PACKAGE_ARGS)
 endif
 
 # Standalone tools.

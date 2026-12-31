@@ -9,6 +9,10 @@ performance reports. The macOS bundle also reads its version from that manifest.
 Cargo refreshes the root package's generated `Cargo.lock` entry on the next
 build; do not edit the lockfile's version by hand.
 
+A version with a prerelease suffix, like `0.1.0-beta0`, is released on the beta
+channel and any other on the stable one; see
+[Publishing a release](installation.md#publishing-a-release).
+
 Crates under `crates/` keep independently maintained package versions, including
 forks that happen to have the same version as Zetta. Compatibility and format
 markers below are also versioned independently.

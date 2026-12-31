@@ -267,6 +267,15 @@ an extension to stock Mosh: the unmodified server discards the request, so
 this feature requires a server carrying the extension on the remote host as
 well as the updated local client.
 
+## Install
+
+Packages for Debian and Ubuntu (x86-64), macOS (Apple Silicon) and Windows (x64)
+are on the [releases page](https://github.com/SaltwaterC/zetta/releases); see
+[installing a release](docs/installation.md#installing-a-release). An
+installation made from one updates itself with `zetta update`.
+
+## Build from source
+
 Initialize the Zed submodule, then run Zetta with the pinned Rust toolchain:
 
 ```sh

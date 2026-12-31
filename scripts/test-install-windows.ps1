@@ -54,7 +54,7 @@ function Assert-UserPathContainsOnce([string]$ExpectedEntry, [string]$Message) {
     Assert-Equal 1 $matches.Count $Message
 }
 
-function Invoke-Installer([string]$Action = "InstallBinary", [bool]$ClipboardEnabled = $true) {
+function Invoke-Installer([string]$Action = "InstallBinary", [bool]$ClipboardEnabled = $true, [string]$ReleaseMarker) {
     $arguments = @(
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
@@ -74,6 +74,9 @@ function Invoke-Installer([string]$Action = "InstallBinary", [bool]$ClipboardEna
     )
     if ($ClipboardEnabled) {
         $arguments += @("-SourceCopyBinary", (Join-Path $sourceDirectory "zcopy.exe"), "-SourcePasteBinary", (Join-Path $sourceDirectory "zpaste.exe"))
+    }
+    if ($ReleaseMarker) {
+        $arguments += @("-SourceReleaseMarker", $ReleaseMarker)
     }
     $output = @(& powershell.exe @arguments 2>&1)
     return [pscustomobject]@{
@@ -218,6 +221,24 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $installDirectory "zcopy.exe"))) "clipboard-disabled install left zcopy"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $installDirectory "zpaste.exe"))) "clipboard-disabled install left zpaste"
     Assert-InstallerSucceeded (Invoke-Installer) "clipboard re-enable failed"
+
+    # A release package's marker comes with it and goes when the installation
+    # stops being one, along with what `zetta update` kept there.
+    $releaseMarker = Join-Path $testRoot "zetta-release.json"
+    $installedReleaseMarker = Join-Path $installDirectory ".zetta-release.json"
+    $updateState = Join-Path $installDirectory ".zetta-update.json"
+    $updateStaging = Join-Path $installDirectory ".install.update-abandoned"
+    Write-TestFile $releaseMarker "release-marker"
+    Assert-InstallerSucceeded (Invoke-Installer "InstallBinary" $true $releaseMarker) "release install failed"
+    Assert-FileContents $installedReleaseMarker "release-marker" "release install did not write its marker"
+    Write-TestFile $updateState "{}"
+    Assert-InstallerSucceeded (Invoke-Installer "InstallBinary" $true $releaseMarker) "repeated release install failed"
+    Assert-FileContents $updateState "{}" "repeated release install removed the update state"
+    New-Item -ItemType Directory -Path $updateStaging | Out-Null
+    Assert-InstallerSucceeded (Invoke-Installer) "source install over a release failed"
+    foreach ($path in @($installedReleaseMarker, $updateState, $updateStaging)) {
+        Assert-True (-not (Test-Path -LiteralPath $path)) "source install left $path"
+    }
 
     # The helper marker is installer state and is removed even though it is not
     # part of the hash-checked application file list.

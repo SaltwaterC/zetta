@@ -32,8 +32,10 @@ pub use keys::{
 };
 #[cfg(feature = "manifest")]
 pub use manifest::{
-    MANIFEST_SCHEMA, PACKAGE_LAYOUT, Package, Release, STABLE_CHANNEL, check_download_url,
-    check_release, format_unix_time, verify_release,
+    BETA_CHANNEL, MANIFEST_NAME, MANIFEST_SCHEMA, Package, PackageFormat, Release, STABLE_CHANNEL,
+    channel_for, check_download_url, check_release, format_unix_time, verify_release,
 };
 #[cfg(feature = "manifest")]
-pub use signing::{DOMAIN, SigningKey, Verified, sign_payload, verify_envelope};
+pub use signing::{
+    DOMAIN, SigningKey, Verified, sign_payload, unverified_payload, verify_envelope,
+};

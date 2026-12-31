@@ -474,6 +474,7 @@ struct ConfigFile {
     terminal_font_family: Setting<String>,
     max_scroll_history_lines: Setting<u64>,
     mouse_clipboard: Setting<bool>,
+    check_for_updates: Setting<bool>,
     inactive_pane_opacity: Setting<f64>,
     compact_mode: Setting<bool>,
     hide_pane_size: Setting<bool>,
@@ -569,6 +570,9 @@ pub struct Config {
     /// Whether a mouse selection copies itself and a plain right-click pastes.
     /// Selecting and copying with `Ctrl-C` work either way.
     pub mouse_clipboard: bool,
+    /// Whether a release installation looks for a newer release while it runs.
+    /// `zetta update` works either way.
+    pub check_for_updates: bool,
     pub inactive_pane_opacity: f32,
     pub compact_mode: bool,
     pub hide_pane_size: bool,
@@ -612,6 +616,7 @@ impl Config {
             terminal_font_family: DEFAULT_TERMINAL_FONT_FAMILY.to_owned(),
             max_scroll_history_lines: DEFAULT_MAX_SCROLL_HISTORY_LINES,
             mouse_clipboard: true,
+            check_for_updates: true,
             inactive_pane_opacity: DEFAULT_INACTIVE_PANE_OPACITY,
             compact_mode: false,
             hide_pane_size: true,
@@ -735,6 +740,9 @@ impl Config {
         }
         if let Some(enabled) = file.mouse_clipboard.get() {
             self.mouse_clipboard = enabled;
+        }
+        if let Some(enabled) = file.check_for_updates.get() {
+            self.check_for_updates = enabled;
         }
         if let Some(opacity) = file.inactive_pane_opacity.get() {
             self.inactive_pane_opacity = parse_inactive_pane_opacity(opacity)?;

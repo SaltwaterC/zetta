@@ -8,10 +8,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
-use aws_lc_rs::digest::{Context as Digest, SHA256};
+use aws_lc_rs::digest::{Context as Digest, SHA512};
 use zeroize::Zeroizing;
 use zetta_release::{
-    MANIFEST_SCHEMA, PACKAGE_LAYOUT, Package, Release, STABLE_CHANNEL, SigningKey, check_release,
+    MANIFEST_SCHEMA, Package, PackageFormat, Release, SigningKey, channel_for, check_release,
     parse_release_keys, sign_payload, verify_release,
 };
 
@@ -78,12 +78,9 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<()> {
 pub(crate) fn describe_release(args: &SignArgs, now: u64) -> Result<Release> {
     let mut packages = BTreeMap::new();
     for path in &args.packages {
-        let (target, package) = describe_package(path, args)?;
-        ensure!(
-            !packages.contains_key(&target),
-            "two packages are for {target}"
-        );
-        packages.insert(target, package);
+        let (key, package) = describe_package(path, args)?;
+        ensure!(!packages.contains_key(&key), "two packages are for {key}");
+        packages.insert(key, package);
     }
     let expires_in = args
         .expires_days
@@ -91,7 +88,7 @@ pub(crate) fn describe_release(args: &SignArgs, now: u64) -> Result<Release> {
         .context("--expires-days is too large")?;
     Ok(Release {
         schema: MANIFEST_SCHEMA,
-        channel: STABLE_CHANNEL.to_owned(),
+        channel: channel_for(&args.version).to_owned(),
         // Publication time is monotonic across releases, which is all the
         // sequence has to be.
         sequence: args.sequence.unwrap_or(now),
@@ -105,45 +102,67 @@ pub(crate) fn describe_release(args: &SignArgs, now: u64) -> Result<Release> {
     })
 }
 
-/// The target a package is for, read from its name, and what the manifest
+/// What the manifest files a package under, read from its name, and what it
 /// says about it.
 fn describe_package(path: &Path, args: &SignArgs) -> Result<(String, Package)> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .with_context(|| format!("{} has no UTF-8 file name", path.display()))?;
-    let target = package_target(name, &args.version.to_string())?;
+    let (target, format) = package_target(name, &args.version.to_string())?;
     let size = fs::metadata(path)
         .with_context(|| format!("reading {}", path.display()))?
         .len();
     let package = Package {
         url: format!("{}/{name}", args.base_url.trim_end_matches('/')),
         size,
-        sha256: sha256_hex(path)?,
-        layout: PACKAGE_LAYOUT,
+        sha512: sha512_hex(path)?,
+        layout: format.layout(),
     };
-    Ok((target.to_owned(), package))
+    Ok((format.manifest_key(target), package))
 }
 
-/// `TARGET` out of `zetta-VERSION-TARGET.tar.gz`.
-pub(crate) fn package_target<'a>(name: &'a str, version: &str) -> Result<&'a str> {
-    let target = name
-        .strip_prefix("zetta-")
+/// How the name of each kind of package ends, after `zetta-VERSION-TARGET`.
+const PACKAGE_SUFFIXES: [&str; 4] = [".tar.gz", ".deb", "-setup.exe", ".dmg"];
+
+/// `TARGET` and the format out of `zetta-VERSION-TARGET` and one of
+/// [`PACKAGE_SUFFIXES`].
+pub(crate) fn package_target<'a>(name: &'a str, version: &str) -> Result<(&'a str, PackageFormat)> {
+    name.strip_prefix("zetta-")
         .and_then(|rest| rest.strip_prefix(version))
         .and_then(|rest| rest.strip_prefix('-'))
-        .and_then(|rest| rest.strip_suffix(".tar.gz"))
-        .filter(|target| {
+        .and_then(|rest| {
+            PACKAGE_SUFFIXES
+                .into_iter()
+                .find_map(|suffix| Some((rest.strip_suffix(suffix)?, suffix)))
+        })
+        .filter(|(target, _)| {
             !target.is_empty()
                 && target
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-        });
-    target.with_context(|| format!("{name} is not named zetta-{version}-TARGET.tar.gz"))
+        })
+        .map(|(target, suffix)| {
+            let format = match suffix {
+                ".deb" => PackageFormat::Deb,
+                "-setup.exe" => PackageFormat::WindowsSetup,
+                ".dmg" => PackageFormat::DiskImage,
+                _ if target.ends_with("-apple-darwin") => PackageFormat::AppBundle,
+                _ => PackageFormat::Directory,
+            };
+            (target, format)
+        })
+        .with_context(|| {
+            format!(
+                "{name} is not named zetta-{version}-TARGET followed by {}",
+                PACKAGE_SUFFIXES.join(", ")
+            )
+        })
 }
 
-fn sha256_hex(path: &Path) -> Result<String> {
+fn sha512_hex(path: &Path) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut digest = Digest::new(&SHA256);
+    let mut digest = Digest::new(&SHA512);
     let mut buffer = vec![0; 1 << 20];
     loop {
         let read = file
@@ -162,7 +181,7 @@ fn sha256_hex(path: &Path) -> Result<String> {
         .collect())
 }
 
-fn unix_now() -> Result<u64> {
+pub(crate) fn unix_now() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("the clock is before 1970")?

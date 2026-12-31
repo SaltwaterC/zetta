@@ -747,6 +747,8 @@ fn initialize_process_state(
     });
     start_configuration_watcher(cx);
     silent_mode::start_observer(cx);
+    #[cfg(self_update)]
+    crate::auto_update::start_update_checks(cx);
     #[cfg(feature = "zmux")]
     if !launch.no_mux {
         start_multiplexer_session_watcher(cx);

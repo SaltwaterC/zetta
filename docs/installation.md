@@ -1,5 +1,35 @@
 # Installing Zetta
 
+## Installing a release
+
+Packages are on the [releases page](https://github.com/SaltwaterC/zetta/releases).
+To build Zetta yourself instead, start at
+[Bootstrapping a development machine](#bootstrapping-a-development-machine).
+
+- **Debian and Ubuntu, x86-64** (Ubuntu 22.04, Debian 12 or newer): download
+  the `.deb` and install it with apt, which also installs the libraries it
+  needs. The `./` matters; without it apt looks for a package of that name.
+
+  ```sh
+  sudo apt install ./zetta-VERSION-x86_64-unknown-linux-gnu.deb
+  ```
+
+- **Other Linux, x86-64** (glibc 2.35 or newer): unpack the `.tar.gz` into
+  `~/.local`, which creates `~/.local/zetta.app`, and link
+  `~/.local/zetta.app/bin/zetta` from a directory on `PATH`. It needs
+  libxkbcommon, the Wayland client library and a Vulkan driver.
+- **macOS, Apple Silicon**: open the `.dmg` and drag Zetta to Applications. The
+  application is not signed with an Apple Developer ID, so macOS refuses to open
+  it the first time. Allow it in System Settings > Privacy & Security, with
+  **Open Anyway**, or run
+  `xattr -dr com.apple.quarantine /Applications/Zetta.app`. The command-line
+  tools are inside the bundle, in `Zetta.app/Contents/MacOS`.
+- **Windows, x64** (Windows 10 1809 or newer): run the `-setup.exe`. It installs
+  for the current user, needs no administrator, and adds a Start menu entry and
+  the command-line tools to `PATH`. It is not signed with a certificate Windows
+  knows, so SmartScreen may stop it: choose **More info**, then **Run anyway**.
+  Uninstall it from Settings > Apps.
+
 ## Bootstrapping a development machine
 
 `./scripts/init` installs what a development build needs and skips anything
@@ -380,7 +410,7 @@ preference when it can be configured.
 
 To build a restricted binary, pass build flags to both the build and install
 steps. `SERIAL`, `HTTP`, `TFTP`, `TFTP_SERVER`, `TFTP_CLIENT`, `NOTIFY`,
-`CLIPBOARD`, `WORKTREE`, `ZPAGER`, `ZOSH`, `ZOSH_CLIENT`, and `ZOSH_SERVER`
+`CLIPBOARD`, `WORKTREE`, `ZPAGER`, `ZOSH`, `ZOSH_CLIENT`, `ZOSH_SERVER`, and `SELF_UPDATE`
 accept `0`, `false`, `no`, and `off`.
 `TFTP=0`
 disables both TFTP components; the server and client switches can be used
@@ -489,49 +519,107 @@ wsl --shutdown
 
 ## Updating a release installation
 
-On Linux, an installation made from a release package updates itself:
+An installation made from a release package updates itself:
 
 ```sh
 zetta update --check   # report whether a newer release exists
 zetta update           # download, verify and install it
 ```
 
-Releases are published on
-[GitHub](https://github.com/SaltwaterC/zetta/releases). Each carries a
-`zetta-update.json` manifest signed with a release key that official builds
-embed. Each release key is a pair, Ed25519 and ML-DSA-87 (the post-quantum
-FIPS 204 scheme), and the manifest carries a signature from each half;
-`zetta update` requires both to verify before it reads anything else from the
-manifest, and checks the package it downloads against the size and SHA-256
-the manifest signs. It never installs an older release, or one older than the
-last it installed.
+Zetta also looks for a newer release while it runs, shortly after it starts and
+every six hours, and offers one in a banner. **Update** runs `zetta update` in a
+new tab; nothing is downloaded or installed until then. Set
+`"check_for_updates": false` in `config.json`, or turn off **Check for updates**
+in Settings > Configuration, to stop looking. `zetta update` still works.
 
-The new version replaces `~/.local/zetta.app` in a single directory swap, so
-the links in `~/.local/bin` and the desktop entry keep working throughout. If
-the new `zetta` does not start and report the expected version, the swap is
-undone. The replaced version is kept in `~/.local/.zetta.app.previous` until
-the next update. Background sessions are handed to the new multiplexer, as
-`make install` does; open windows keep running the old version until they are
-reopened. File capabilities do not carry over to new binaries, so run
-`zetta tftp setcap` again if you use the TFTP server on port 69.
+A prerelease such as `0.2.0-beta1` is updated to newer prereleases and to the
+release they lead to. Any other version is only ever updated to releases.
+
+How the new version is installed depends on how this one was:
+
+- **Debian package**: `apt-get install`, run as root through `sudo` in a
+  terminal or `pkexec` without one. The command is printed first.
+- **Linux user installation and macOS**: `~/.local/zetta.app` or `Zetta.app` is
+  replaced in a single directory swap, so links to it and the desktop entry keep
+  working throughout. If the new `zetta` does not start and report the expected
+  version, the swap is undone. The replaced version is kept beside it, in
+  `.zetta.app.previous` or `.Zetta.app.previous`, until the next update.
+- **Windows**: the release's installer, without its windows. It renames
+  programs that are running out of the way, and puts them back if it fails.
+
+Background sessions are handed to the new multiplexer, as `make install` does;
+open windows keep running the old version until they are reopened. On Linux,
+file capabilities do not carry over to new binaries. The Debian package grants
+them again; in a user installation, run `zetta tftp setcap` again if you use the
+TFTP server on port 69.
 
 `zetta update` leaves an installation made with `make install` alone, because
 it would replace your own build with the published one. To switch such an
 installation to release packages, run `zetta update --migrate` once.
 
+### What an update trusts
+
+Which release is the newest comes from a `zetta-update.json` manifest on
+<https://zetta.saltwaterc.net>, and the packages it names from GitHub. Neither
+place is trusted by itself. The manifest is signed with a release key that
+official builds embed. Each release key is a pair, Ed25519 and ML-DSA-87 (the
+post-quantum FIPS 204 scheme), and the manifest carries a signature from each
+half; `zetta update` requires both to verify before it reads anything else from
+the manifest, and checks the package it downloads against the size and SHA-512
+the manifest signs. It never installs an older release and, except for the
+Debian package, refuses a manifest older than the last it installed from.
+
+A check sends nothing about you or your machine beyond the request itself and a
+user agent naming Zetta's version.
+
+### Building without the updater
+
 Builds without release signing keys, which includes every build made from
 source unless `ZETTA_RELEASE_PUBLIC_KEYS` is set when it is compiled, cannot
-verify a release and so do not offer one. macOS and Windows installations are
-not updated by `zetta update` yet.
+verify a release and so never look for one.
+
+To leave the updater out altogether, for example in a distribution's package,
+build with `SELF_UPDATE=0`, or without the Cargo `self-update` feature:
+
+```sh
+make build RELEASE=1 SELF_UPDATE=0
+```
+
+`zetta update`, the background check and its setting are then not part of the
+build. `check_for_updates` is still accepted in `config.json`, and ignored.
 
 ### Publishing a release
 
-`make package RELEASE=1` builds the host's release package into
-`target/package/`. `.github/workflows/release.yml` does that for each Linux
-target when a `vVERSION` tag is pushed, signs the manifest with `zetta-release`
-(`crates/zetta_release`), and creates a draft release; publishing the
-draft is what makes `zetta update` see it. The workflow's header lists the
-repository variable and secret it needs.
+1. Set the new version in the root `Cargo.toml`, build once so that `Cargo.lock`
+   follows, and commit both. A version with a suffix, like `0.2.0-beta1`, is
+   released on the beta channel. Suffixes are compared as text, so `beta10`
+   would be older than `beta2`; from the tenth on, write `beta.10`.
+2. Tag the commit `vVERSION` and push the tag.
+
+`.github/workflows/release.yml` does the rest. It builds the Linux, macOS and
+Windows packages and installs each on its own system, signs the manifest, and
+publishes everything as a GitHub release. It then deploys the manifest to the
+update site, which is what makes `zetta update` see the release, and finally
+has the previous release update itself to the new one on every system. A
+version that is not newer than what its channel offers is refused before
+anything is published.
+
+The workflow's header lists the repository variable and secrets it needs.
+Started by hand from the Actions tab on a branch, it only builds and tries the
+packages.
+
+`make package` builds the host's packages into `target/package/`; add
+`RELEASE=1` for an optimized build. On Windows it needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`).
+
+The update site is static files on [ShipStatic](https://shipstatic.com):
+`stable/zetta-update.json`, `beta/zetta-update.json`, and an unsigned
+`latest.json` for scripts. A deployment replaces the whole site, so
+`zetta-release site` carries the other channel's manifest forward.
+`scripts/update-site.sh` fetches the live manifests and deploys the new ones.
+A manifest expires 180 days after it was signed. If a channel goes that long
+without a release, `zetta update` reports that until the next one.
 
 ### Signing keys
 
@@ -557,7 +645,8 @@ zetta_release=crates/zetta_release/target/release/zetta-release
 Each key file holds both private keys and is created readable by its owner
 alone. Join the two printed lines with a comma into the
 `ZETTA_RELEASE_PUBLIC_KEYS` repository variable, store the contents of
-`release-1.json` as the `ZETTA_RELEASE_SIGNING_KEY` secret, and move
+`release-1.json` as the `ZETTA_RELEASE_SIGNING_KEY` secret of the `release`
+environment, and move
 `release-2.json` to cold storage. Delete both key files from the machine they
 were made on once they are stored.
 
@@ -584,7 +673,7 @@ What this does not do:
 - **A compromised key stays trusted** by every build that has not yet
   installed the release that drops it. Signing a manifest is not enough on its
   own to push an update to those builds; an attacker would also have to
-  publish that manifest as the latest GitHub release. Rotate as soon as a
+  publish that manifest on the update site. Rotate as soon as a
   compromise is known all the same.
 
 To try a release before publishing it, serve its manifest and packages from
@@ -593,7 +682,7 @@ this machine and point the updater at them:
 ```sh
 "$zetta_release" sign --key KEY.json --public-keys "$ZETTA_RELEASE_PUBLIC_KEYS" \
   --version VERSION --tag vVERSION --base-url http://127.0.0.1:8000 \
-  --output target/package/zetta-update.json target/package/*.tar.gz
+  --output target/package/zetta-update.json target/package/zetta-VERSION-*
 (cd target/package && python3 -m http.server 8000) &
 ZETTA_UPDATE_URL=http://127.0.0.1:8000/zetta-update.json zetta update --check
 ```

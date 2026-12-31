@@ -36,6 +36,27 @@ fn update_help_lists_every_option() {
 }
 
 #[test]
-fn the_build_target_is_a_linux_triple() {
-    assert!(BUILD_TARGET.contains("-linux-"), "{BUILD_TARGET}");
+fn the_build_target_is_a_triple_of_this_platform() {
+    let system = match std::env::consts::OS {
+        "macos" => "-apple-darwin",
+        system => system,
+    };
+    assert!(BUILD_TARGET.contains(system), "{BUILD_TARGET}");
+}
+
+/// What the update site and every installed copy have to agree on.
+#[test]
+fn each_version_asks_its_own_channel() {
+    for (version, url) in [
+        (
+            "0.1.0",
+            "https://zetta.saltwaterc.net/stable/zetta-update.json",
+        ),
+        (
+            "0.1.0-beta1",
+            "https://zetta.saltwaterc.net/beta/zetta-update.json",
+        ),
+    ] {
+        assert_eq!(manifest_url(&Version::parse(version).unwrap()), url);
+    }
 }

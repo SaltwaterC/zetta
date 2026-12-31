@@ -1,13 +1,13 @@
 [package]
 name = "zetta"
 # Single source of truth for Zetta's application and bundle version.
-version = "0.1.0"
+version = "0.1.0-beta0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 default-run = "zetta"
 
 [features]
-default = ["wayland", "serial-console", "http-server", "tftp-server", "tftp-client", "notifications", "clipboard", "syntax-highlighting", "zmux", "session-persistence", "worktree", "zpager", "zosh"]
+default = ["wayland", "serial-console", "http-server", "tftp-server", "tftp-client", "notifications", "clipboard", "syntax-highlighting", "zmux", "session-persistence", "worktree", "zpager", "zosh", "self-update"]
 wayland = ["gpui_platform/wayland"]
 x11 = ["gpui_platform/x11"]
 windows-gui = []
@@ -47,6 +47,9 @@ notifications = ["dep:zntfy"]
 clipboard = ["dep:zclip"]
 worktree = ["dep:zwt", "zwt/recursive-submodules"]
 zpager = ["dep:zpager"]
+# `zetta update` and the background check for a newer release. Leave it out of
+# builds that are updated some other way, such as a distribution's package.
+self-update = ["dep:zetta_release"]
 zosh = ["zosh-client", "zosh-server"]
 zosh-client = ["dep:zosh"]
 zosh-server = ["dep:moshcatty", "dep:portable-pty", "dep:vt100", "dep:zclip"]
@@ -237,13 +240,15 @@ windows-core = "0.61"
 # foreground group and rustix built a `NonZeroI32` from it.
 rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
+# `zetta update`'s release manifest: its hybrid Ed25519 + ML-DSA-87 signature
+# check and payload. Its aws-lc is the one rustls already links.
+zetta_release = { path = "crates/zetta_release", optional = true }
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 url = "2.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# `zetta update`'s release manifest: its hybrid Ed25519 + ML-DSA-87 signature
-# check and payload. Its aws-lc is the one rustls already links.
-zetta_release = { path = "crates/zetta_release" }
 # `blocking-api` is for zosh-server's sleep inhibitor, which takes it from the
 # server's synchronous loop.
 zbus = { version = "5.17", default-features = false, features = ["async-io", "blocking-api"] }

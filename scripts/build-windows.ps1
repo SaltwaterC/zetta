@@ -58,6 +58,7 @@ $defaults = @{
     WORKTREE = '1'
     ZPAGER = '1'
     ZOSH = '1'
+    SELF_UPDATE = '1'
 }
 foreach ($entry in $defaults.GetEnumerator()) {
     Set-DefaultEnvironmentVariable $entry.Key $entry.Value
@@ -90,7 +91,8 @@ foreach ($feature in @(
     @{ Variable = 'WORKTREE'; Name = 'worktree' },
     @{ Variable = 'ZPAGER'; Name = 'zpager' },
     @{ Variable = 'ZOSH_CLIENT'; Name = 'zosh-client' },
-    @{ Variable = 'ZOSH_SERVER'; Name = 'zosh-server' }
+    @{ Variable = 'ZOSH_SERVER'; Name = 'zosh-server' },
+    @{ Variable = 'SELF_UPDATE'; Name = 'self-update' }
 )) {
     if (Test-FeatureEnabled ([Environment]::GetEnvironmentVariable($feature.Variable, 'Process'))) {
         $features.Add($feature.Name)

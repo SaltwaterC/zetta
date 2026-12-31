@@ -144,6 +144,16 @@ fn default_working_directory_is_the_user_home() {
     assert!(!config.hide_title_bar_buttons);
     assert_eq!(config.hide_title_bar_menus, cfg!(target_os = "macos"));
     assert!(config.mouse_clipboard);
+    assert!(config.check_for_updates);
+}
+
+/// The key is accepted whether or not the build has the updater, so one
+/// configuration file serves both.
+#[test]
+fn update_checks_can_be_turned_off_in_every_build() {
+    let config = Config::parse(r#"{"check_for_updates": false}"#, None, None).unwrap();
+    assert!(!config.check_for_updates);
+    assert!(Config::parse(r#"{"check_for_updates": "no"}"#, None, None).is_err());
 }
 
 #[test]

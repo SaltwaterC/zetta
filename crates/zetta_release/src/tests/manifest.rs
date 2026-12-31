@@ -4,7 +4,7 @@ use serde_json::json;
 
 const NOW: u64 = 1_800_000_000;
 const TARGET: &str = "x86_64-unknown-linux-gnu";
-const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn payload() -> serde_json::Value {
     json!({
@@ -21,7 +21,7 @@ fn payload() -> serde_json::Value {
             TARGET: {
                 "url": "https://github.com/SaltwaterC/zetta/releases/download/v0.2.0/zetta-0.2.0-x86_64-unknown-linux-gnu.tar.gz",
                 "size": 1234,
-                "sha256": SHA,
+                "sha512": SHA,
                 "layout": 1,
             }
         }
@@ -84,7 +84,36 @@ fn an_expired_manifest_is_refused() {
 fn a_prerelease_on_the_stable_channel_is_refused() {
     let mut prerelease = payload();
     prerelease["version"] = json!("0.2.0-beta.1");
-    assert!(error_of(&prerelease).contains("prerelease"));
+    assert!(error_of(&prerelease).contains("belongs on the beta channel"));
+}
+
+#[test]
+fn the_beta_channel_carries_prereleases_only() {
+    let mut beta = payload();
+    beta["channel"] = json!("beta");
+    assert!(error_of(&beta).contains("belongs on the stable channel"));
+    beta["version"] = json!("0.2.0-beta0");
+    assert_eq!(verify(&beta).unwrap().channel, BETA_CHANNEL);
+}
+
+#[test]
+fn every_format_has_its_own_layout_number_and_key() {
+    for format in PackageFormat::ALL {
+        assert_eq!(PackageFormat::from_layout(format.layout()), Some(format));
+    }
+    assert_eq!(PackageFormat::from_layout(0), None);
+    // What a Linux target publishes must not collide.
+    assert_ne!(
+        PackageFormat::Directory.manifest_key(TARGET),
+        PackageFormat::Deb.manifest_key(TARGET)
+    );
+}
+
+#[test]
+fn a_package_of_an_unknown_layout_does_not_spoil_the_release() {
+    let mut newer = payload();
+    newer["packages"][TARGET]["layout"] = json!(99);
+    verify(&newer).unwrap();
 }
 
 #[test]
@@ -116,8 +145,8 @@ fn package_urls_must_be_https_except_on_loopback() {
 #[test]
 fn a_malformed_hash_or_empty_package_is_refused() {
     let mut short = payload();
-    short["packages"][TARGET]["sha256"] = json!("abc");
-    assert!(error_of(&short).contains("SHA-256"));
+    short["packages"][TARGET]["sha512"] = json!("abc");
+    assert!(error_of(&short).contains("SHA-512"));
     let mut empty = payload();
     empty["packages"][TARGET]["size"] = json!(0);
     assert!(error_of(&empty).contains("empty"));

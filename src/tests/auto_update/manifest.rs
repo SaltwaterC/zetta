@@ -6,7 +6,6 @@ use zetta_release::SigningKey;
 
 const NOW: u64 = 1_800_000_000;
 const TARGET: &str = "x86_64-unknown-linux-gnu";
-const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 struct Signer {
     key: SigningKey,
@@ -47,7 +46,7 @@ fn payload() -> serde_json::Value {
             TARGET: {
                 "url": "https://github.com/SaltwaterC/zetta/releases/download/v0.2.0/zetta-0.2.0-x86_64-unknown-linux-gnu.tar.gz",
                 "size": 1234,
-                "sha256": SHA,
+                "sha512": "01".repeat(64),
                 "layout": 1,
             }
         }
@@ -168,7 +167,14 @@ fn installed(version: &str, sequence: u64) -> Installed {
 fn a_newer_version_is_offered() {
     let release = release();
     assert_eq!(
-        offer(&release, &installed("0.1.0", 50), TARGET, false).unwrap(),
+        offer(
+            &release,
+            &installed("0.1.0", 50),
+            TARGET,
+            PackageFormat::Directory,
+            false
+        )
+        .unwrap(),
         Offer::Update(&release.packages[TARGET])
     );
 }
@@ -177,15 +183,36 @@ fn a_newer_version_is_offered() {
 fn the_same_or_an_older_version_is_current_unless_reinstalling() {
     let release = release();
     assert_eq!(
-        offer(&release, &installed("0.2.0", 100), TARGET, false).unwrap(),
+        offer(
+            &release,
+            &installed("0.2.0", 100),
+            TARGET,
+            PackageFormat::Directory,
+            false
+        )
+        .unwrap(),
         Offer::Current
     );
     assert_eq!(
-        offer(&release, &installed("0.3.0", 0), TARGET, true).unwrap(),
+        offer(
+            &release,
+            &installed("0.3.0", 0),
+            TARGET,
+            PackageFormat::Directory,
+            true
+        )
+        .unwrap(),
         Offer::Current
     );
     assert_eq!(
-        offer(&release, &installed("0.2.0", 0), TARGET, true).unwrap(),
+        offer(
+            &release,
+            &installed("0.2.0", 0),
+            TARGET,
+            PackageFormat::Directory,
+            true
+        )
+        .unwrap(),
         Offer::Update(&release.packages[TARGET])
     );
 }
@@ -194,7 +221,14 @@ fn the_same_or_an_older_version_is_current_unless_reinstalling() {
 fn build_metadata_does_not_make_a_version_newer() {
     let release = release();
     assert_eq!(
-        offer(&release, &installed("0.2.0+local", 0), TARGET, false).unwrap(),
+        offer(
+            &release,
+            &installed("0.2.0+local", 0),
+            TARGET,
+            PackageFormat::Directory,
+            false
+        )
+        .unwrap(),
         Offer::Current
     );
 }
@@ -202,7 +236,14 @@ fn build_metadata_does_not_make_a_version_newer() {
 #[test]
 fn a_replayed_older_manifest_is_refused() {
     let release = release();
-    let error = offer(&release, &installed("0.1.0", 101), TARGET, false).unwrap_err();
+    let error = offer(
+        &release,
+        &installed("0.1.0", 101),
+        TARGET,
+        PackageFormat::Directory,
+        false,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("older"), "{error}");
 }
 
@@ -214,12 +255,58 @@ fn a_release_without_this_target_or_with_another_layout_is_refused() {
             &release,
             &installed("0.1.0", 0),
             "aarch64-unknown-linux-gnu",
+            PackageFormat::Directory,
             false
         )
         .is_err()
     );
     let mut relaid = release.clone();
     relaid.packages.get_mut(TARGET).unwrap().layout = 2;
-    let error = offer(&relaid, &installed("0.1.0", 0), TARGET, false).unwrap_err();
+    let error = offer(
+        &relaid,
+        &installed("0.1.0", 0),
+        TARGET,
+        PackageFormat::Directory,
+        false,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("layout 2"), "{error}");
+}
+
+#[test]
+fn each_format_is_offered_its_own_package() {
+    let mut release = release();
+    let mut deb = release.packages[TARGET].clone();
+    deb.layout = PackageFormat::Deb.layout();
+    release
+        .packages
+        .insert(PackageFormat::Deb.manifest_key(TARGET), deb.clone());
+    let offered = |format| offer(&release, &installed("0.1.0", 0), TARGET, format, false).unwrap();
+    assert_eq!(offered(PackageFormat::Deb), Offer::Update(&deb));
+    assert_eq!(
+        offered(PackageFormat::Directory),
+        Offer::Update(&release.packages[TARGET])
+    );
+}
+
+#[test]
+fn only_a_prerelease_is_offered_a_prerelease() {
+    let mut beta = release();
+    beta.version = Version::parse("0.2.0-beta1").unwrap();
+    beta.channel = "beta".to_owned();
+    let offered = |release: &Release, version| {
+        offer(
+            release,
+            &installed(version, 0),
+            TARGET,
+            PackageFormat::Directory,
+            false,
+        )
+        .map(|offer| offer != Offer::Current)
+    };
+    let error = offered(&beta, "0.1.0").unwrap_err();
+    assert!(error.to_string().contains("prerelease"), "{error}");
+    assert!(offered(&beta, "0.2.0-beta0").unwrap());
+    // And the release the betas lead to is an update for them.
+    assert!(offered(&release(), "0.2.0-beta1").unwrap());
 }

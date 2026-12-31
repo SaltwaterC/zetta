@@ -29,6 +29,10 @@ param(
     [switch]$ZoshEnabled,
     [switch]$ZoshServerEnabled,
     [switch]$NotifyEnabled,
+    # The marker of the release package this installs. Its presence in the
+    # installation is what lets `zetta update` replace it, so an installation
+    # made without one, from a checkout, has it removed.
+    [string]$SourceReleaseMarker,
     [string]$InstallDirectory,
     [string]$ShortcutPath
 )
@@ -117,6 +121,7 @@ $installedCopyBinary = Join-Path $InstallDirectory "zcopy.exe"
 $installedPasteBinary = Join-Path $InstallDirectory "zpaste.exe"
 $runtimeFileNames = @("conpty.dll", "OpenConsole.exe")
 $sourceDirectory = Split-Path -Parent $SourceBinary
+$installedReleaseMarker = Join-Path $InstallDirectory ".zetta-release.json"
 $pathMarker = Join-Path $InstallDirectory ".zetta-path-managed"
 $sourcePtyVersionMarker = Join-Path $repositoryRoot "resources\windows\zmux-pty.version"
 $installedPtyVersionMarker = Join-Path $InstallDirectory "zmux-pty.version"
@@ -196,6 +201,9 @@ function Get-InstallFiles {
     if ($clipboardEnabled) {
         $files += [pscustomobject]@{ Source = $SourceCopyBinary; Destination = $installedCopyBinary }
         $files += [pscustomobject]@{ Source = $SourcePasteBinary; Destination = $installedPasteBinary }
+    }
+    if ($SourceReleaseMarker) {
+        $files += [pscustomobject]@{ Source = $SourceReleaseMarker; Destination = $installedReleaseMarker }
     }
     foreach ($fileName in $runtimeFileNames) {
         $files += [pscustomobject]@{
@@ -360,6 +368,27 @@ function Remove-DisabledMuxFiles {
     }
 }
 
+# What `zetta update` keeps in an installation, none of which means anything
+# in one it does not update.
+function Remove-ReleaseFiles {
+    if (Test-Path -LiteralPath $installedReleaseMarker) {
+        Remove-Item -LiteralPath $installedReleaseMarker -Force
+    }
+    if (-not (Test-Path -LiteralPath $InstallDirectory -PathType Container)) {
+        return
+    }
+    $prefix = "." + (Split-Path -Leaf $InstallDirectory)
+    foreach ($name in @(".zetta-update.json", "$prefix.lock")) {
+        $path = Join-Path $InstallDirectory $name
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force
+        }
+    }
+    Get-ChildItem -LiteralPath $InstallDirectory -Directory -Force |
+        Where-Object { $_.Name.StartsWith("$prefix.update-") } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+}
+
 function Remove-LegacyMoshServerFiles {
     foreach ($path in @(
         $legacyMoshServerBinary,
@@ -505,6 +534,9 @@ function Install-Binary {
     Remove-DisabledZoshFiles
     Remove-DisabledZoshServerFiles
     Remove-LegacyMoshServerFiles
+    if (-not $SourceReleaseMarker) {
+        Remove-ReleaseFiles
+    }
 
     if (-not $replacePty -and (Test-InstallFilesCurrent $installFiles)) {
         if ($muxEnabled) {
@@ -656,6 +688,12 @@ function Invoke-MuxUpgrade {
     if ($message -match "no multiplexer is running") {
         return
     }
+    if ($SourceReleaseMarker) {
+        # The new version is installed, which is what a failure of the package's
+        # installer would deny. The old multiplexer keeps its sessions.
+        Write-Warning "Background sessions are still on the old multiplexer: $message"
+        return
+    }
     throw "Could not upgrade the installed multiplexer: $message"
 }
 
@@ -749,6 +787,7 @@ function Uninstall-Binary {
         Remove-Item -LiteralPath $installedPtyVersionMarker -Force
         Write-Host "Removed $installedPtyVersionMarker"
     }
+    Remove-ReleaseFiles
     if ((Test-Path -LiteralPath $InstallDirectory -PathType Container) -and
         -not (Get-ChildItem -LiteralPath $InstallDirectory -Force | Select-Object -First 1)) {
         Remove-Item -LiteralPath $InstallDirectory -Force

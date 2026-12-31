@@ -21,11 +21,80 @@ use crate::signing::verify_envelope;
 /// meaning of a field raises it, and an older updater then refuses the
 /// manifest rather than misreading it.
 pub const MANIFEST_SCHEMA: u32 = 1;
-/// The package layout the updater can activate: `zetta.app/` holding `bin/`,
-/// `share/` and the release marker.
-pub const PACKAGE_LAYOUT: u32 = 1;
+/// Releases without a prerelease version, for every installation.
 pub const STABLE_CHANNEL: &str = "stable";
-const SHA256_HEX_CHARS: usize = 64;
+/// Prereleases, for installations that are one themselves. The stable release
+/// a series of betas leads to is offered to them as well.
+pub const BETA_CHANNEL: &str = "beta";
+/// What a published manifest is called, in a release and in its channel's
+/// directory on the update site.
+pub const MANIFEST_NAME: &str = "zetta-update.json";
+const SHA512_HEX_CHARS: usize = 128;
+
+/// The channel `version` is released on, and the one an installation of it
+/// follows. Decided by the version alone, so the two cannot disagree.
+pub fn channel_for(version: &Version) -> &'static str {
+    if version.pre.is_empty() {
+        STABLE_CHANNEL
+    } else {
+        BETA_CHANNEL
+    }
+}
+
+/// What a package is, and so how an installation is replaced with it. The
+/// manifest carries it as the package's `layout` number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageFormat {
+    /// A `.tar.gz` of `zetta.app/`, holding `bin/`, `share/` and the release
+    /// marker: a Linux user install.
+    Directory,
+    /// A `.tar.gz` of the macOS bundle, `Zetta.app/`.
+    AppBundle,
+    /// A Debian package, installed by the system's package manager.
+    Deb,
+    /// The Windows installer.
+    WindowsSetup,
+    /// The macOS disk image, for installing by hand. Listed so that its hash
+    /// is signed too; the updater installs [`Self::AppBundle`].
+    DiskImage,
+}
+
+impl PackageFormat {
+    pub const ALL: [Self; 5] = [
+        Self::Directory,
+        Self::AppBundle,
+        Self::Deb,
+        Self::WindowsSetup,
+        Self::DiskImage,
+    ];
+
+    pub fn layout(self) -> u32 {
+        match self {
+            Self::Directory => 1,
+            Self::AppBundle => 2,
+            Self::Deb => 3,
+            Self::WindowsSetup => 4,
+            Self::DiskImage => 5,
+        }
+    }
+
+    pub fn from_layout(layout: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|format| format.layout() == layout)
+    }
+
+    /// What the manifest files a package of this format for `target` under.
+    /// The format an installation of a target normally has is under the target
+    /// itself, and any other is named after it.
+    pub fn manifest_key(self, target: &str) -> String {
+        match self {
+            Self::Directory | Self::AppBundle | Self::WindowsSetup => target.to_owned(),
+            Self::Deb => format!("{target}.deb"),
+            Self::DiskImage => format!("{target}.dmg"),
+        }
+    }
+}
 
 /// A release, as its signed payload describes it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -49,7 +118,7 @@ pub struct Release {
     pub expires_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes: Option<String>,
-    /// Keyed by the Rust target triple the package was built for.
+    /// Keyed by [`PackageFormat::manifest_key`].
     pub packages: BTreeMap<String, Package>,
 }
 
@@ -57,7 +126,11 @@ pub struct Release {
 pub struct Package {
     pub url: String,
     pub size: u64,
-    pub sha256: String,
+    /// SHA-512 rather than the usual SHA-256 because the signatures reach the
+    /// package only through it, and CNSA 2.0 asks for at least SHA-384 there.
+    pub sha512: String,
+    /// [`PackageFormat::layout`]. A number rather than the format itself, so
+    /// that a release may list a package this build does not know.
     pub layout: u32,
 }
 
@@ -81,14 +154,16 @@ pub fn check_release(release: &Release, now: u64) -> Result<()> {
         release.schema
     );
     ensure!(
-        release.channel == STABLE_CHANNEL,
-        "the release manifest is for the {:?} channel, not {STABLE_CHANNEL:?}",
+        [STABLE_CHANNEL, BETA_CHANNEL].contains(&release.channel.as_str()),
+        "the release manifest is for the {:?} channel, which this Zetta does not know",
         release.channel
     );
     ensure!(
-        release.version.pre.is_empty(),
-        "the stable release manifest advertises prerelease {}",
-        release.version
+        release.channel == channel_for(&release.version),
+        "the {} release manifest advertises {}, which belongs on the {} channel",
+        release.channel,
+        release.version,
+        channel_for(&release.version)
     );
     ensure!(
         now <= release.expires_at,
@@ -104,9 +179,9 @@ pub fn check_release(release: &Release, now: u64) -> Result<()> {
 fn check_package(package: &Package) -> Result<()> {
     check_download_url(&package.url)?;
     ensure!(
-        package.sha256.len() == SHA256_HEX_CHARS
-            && package.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "has a malformed SHA-256"
+        package.sha512.len() == SHA512_HEX_CHARS
+            && package.sha512.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "has a malformed SHA-512"
     );
     ensure!(package.size > 0, "is empty");
     Ok(())

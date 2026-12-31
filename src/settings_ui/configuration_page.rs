@@ -22,6 +22,8 @@ pub(crate) enum ConfigurationSection {
     RemoteSessions,
     #[cfg(servers_enabled)]
     NetworkServices,
+    #[cfg(self_update)]
+    Updates,
     Profiles,
 }
 
@@ -41,6 +43,8 @@ impl ConfigurationSection {
             Self::RemoteSessions => "Remote sessions",
             #[cfg(servers_enabled)]
             Self::NetworkServices => "Network services",
+            #[cfg(self_update)]
+            Self::Updates => "Updates",
             Self::Profiles => "Profiles",
         }
     }
@@ -62,6 +66,8 @@ impl ConfigurationSection {
             Self::RemoteSessions => "How panes of a session on another machine are carried",
             #[cfg(servers_enabled)]
             Self::NetworkServices => "Ports used by the optional local servers",
+            #[cfg(self_update)]
+            Self::Updates => "Whether Zetta looks for newer releases",
             Self::Profiles => "The shells and programs a tab can run",
         }
     }
@@ -136,6 +142,8 @@ impl ConfigSetting {
             Self::HttpServerPort => "HTTP server port",
             #[cfg(feature = "tftp-server")]
             Self::TftpServerPort => "TFTP server port",
+            #[cfg(self_update)]
+            Self::CheckForUpdates => "Check for updates",
         }
     }
 
@@ -228,6 +236,11 @@ impl ConfigSetting {
             Self::HttpServerPort => "The TCP port the static HTTP server listens on",
             #[cfg(feature = "tftp-server")]
             Self::TftpServerPort => "The UDP port the TFTP server listens on",
+            #[cfg(self_update)]
+            Self::CheckForUpdates => {
+                "Look for a newer release every few hours and offer it in a banner; nothing is \
+                 installed until you choose to. Only for installations from a release package"
+            }
         }
     }
 }
@@ -336,6 +349,8 @@ pub(crate) fn configuration_layout(editor: &SettingsEditor) -> Vec<Configuration
         #[cfg(feature = "tftp-server")]
         items.push(Row(R::TftpServerPort));
     }
+    #[cfg(self_update)]
+    items.extend([Heading(S::Updates), Row(R::CheckForUpdates)]);
     items.push(Heading(S::Profiles));
     items.extend((0..editor.configuration.profiles.len()).map(ConfigurationItem::Profile));
     items.push(ConfigurationItem::AddProfile);

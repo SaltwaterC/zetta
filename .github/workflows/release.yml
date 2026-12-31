@@ -1,126 +1,311 @@
-# Builds the Linux release packages for a version tag, signs the manifest
-# `zetta update` reads, and creates a *draft* release holding both. Publishing
-# the draft is a manual step: until then `releases/latest` does not move, so
-# no client sees the release.
+# Builds Zetta for Linux, macOS and Windows, publishes a GitHub release holding
+# the packages, and then points installed copies at it through the update site,
+# https://zetta.saltwaterc.net. docs/installation.md ("Publishing a release")
+# is how to use it.
 #
-# The manifest carries an Ed25519 and an ML-DSA-87 signature, both of which
-# `zetta update` requires; `zetta-release` (crates/zetta_release) makes and
-# checks them with the code the updater verifies with.
+# Pushing a v* tag releases it. Started by hand from the Actions tab, it builds
+# and tries the packages, and on a branch it stops there.
+#
+# The packages are authenticated by the release manifest: `zetta-release`
+# (crates/zetta_release) signs their sizes and SHA-512 with Ed25519 and
+# ML-DSA-87 both, and checks the result with the code `zetta update` runs.
+# There is deliberately no checksum file, which would authenticate nothing, and
+# no build provenance attestation, whose signature is classical only.
 #
 # Needs, in the repository settings:
 #   - variable ZETTA_RELEASE_PUBLIC_KEYS: the lines `zetta-release keygen`
-#     printed, joined with commas (KEY_ID=ed25519+ml-dsa-87:BASE64,...).
-#     At least two: the build refuses fewer, or any it could not verify with.
-#     Built into every package, so an installed Zetta trusts every key in it.
-#   - environment `release`, with secret ZETTA_RELEASE_SIGNING_KEY: the key
-#     file of the one key in that list releases are signed with now. The others
-#     stay offline. Protect the environment so only this workflow on a tag can
-#     read it. See "Signing keys" in docs/installation.md for rotating.
+#     printed, joined with commas. At least two: the build refuses fewer. Built
+#     into every package, so an installed Zetta trusts every key in it.
+#   - environment `release`, limited to v* tags, with secrets
+#       ZETTA_RELEASE_SIGNING_KEY: the key file of the one key in that list that
+#         releases are signed with now. The others stay offline.
+#       SHIP_TOKEN: a ShipStatic API key, for the update site.
+#
+# Actions are pinned to commits, nothing is cached between runs, and no job
+# holds more than one of: the signing key, the site's key, write access.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  # One release at a time: each carries forward what the last one published.
+  group: ${{ github.ref_type == 'tag' && 'release' || github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  package:
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          # 22.04 sets the glibc baseline (2.35) the packages run on.
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-    runs-on: ${{ matrix.runner }}
-    env:
-      ZETTA_RELEASE_PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
-
-      - name: Check the tag names the Cargo.toml version
+          persist-credentials: false
+      - name: Check that the tag matches the version
+        id: version
+        env:
+          PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          test "${GITHUB_REF_NAME}" = "v${version}" || {
-            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
-            exit 1
-          }
-          test -n "${ZETTA_RELEASE_PUBLIC_KEYS}" || {
-            echo "::error::the ZETTA_RELEASE_PUBLIC_KEYS repository variable is not set"
-            exit 1
-          }
-
-      - name: Install the build dependencies
-        run: ./scripts/init --yes
-
-      - name: Build the package
-        run: |
-          . "$HOME/.cargo/env"
-          make package RELEASE=1 PACKAGE_TARGET=${{ matrix.target }}
-
-      - name: Check the packaged zetta starts and reports the tag's version
-        run: |
-          scratch=$(mktemp -d)
-          tar -xzf target/package/*.tar.gz -C "$scratch"
-          "$scratch/zetta.app/bin/zetta" --version | head -n 1 | grep -Fx "Zetta ${GITHUB_REF_NAME#v}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-${{ matrix.target }}
-          path: target/package/*.tar.gz
-          if-no-files-found: error
-
-  publish:
-    needs: package
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      # Its own Cargo workspace and lockfile: neither the submodules nor the
-      # application are needed to build it.
-      - name: Build the release signing tool
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || {
+              echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml has version $version"
+              exit 1
+            }
+            [ -n "$PUBLIC_KEYS" ] || {
+              echo "::error::the ZETTA_RELEASE_PUBLIC_KEYS repository variable is not set"
+              exit 1
+            }
+          fi
+      - name: Test and build the release signing tool
         run: |
           rustup toolchain install
-          cargo build --locked --release --manifest-path crates/zetta_release/Cargo.toml --bin zetta-release
+          cd crates/zetta_release
+          cargo test --locked
+          cargo build --locked --release --bin zetta-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zetta-release
+          path: crates/zetta_release/target/release/zetta-release
+          if-no-files-found: error
+          retention-days: 7
 
-      - uses: actions/download-artifact@v4
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    needs: check
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 sets the oldest glibc (2.35) the packages run on.
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+          - { runner: windows-2025, target: x86_64-pc-windows-msvc }
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.check.outputs.version }}
+      ZETTA_RELEASE_PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      # An empty variable is not an unset one, and the build refuses it.
+      - name: Build without release keys if there are none
+        if: vars.ZETTA_RELEASE_PUBLIC_KEYS == ''
+        run: echo "::warning::no ZETTA_RELEASE_PUBLIC_KEYS; these packages cannot update"
+      - name: Install the build dependencies
+        run: |
+          case $RUNNER_OS in
+            Linux) ./scripts/init --yes ;;
+            macOS)
+              xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+              rustup toolchain install
+              ;;
+            Windows) rustup toolchain install ;;
+          esac
+      - name: Build the packages
+        if: runner.os != 'Windows'
+        run: |
+          [ -n "$ZETTA_RELEASE_PUBLIC_KEYS" ] || unset ZETTA_RELEASE_PUBLIC_KEYS
+          make package RELEASE=1 PACKAGE_TARGET="$TARGET"
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          if (-not $env:ZETTA_RELEASE_PUBLIC_KEYS) { Remove-Item Env:ZETTA_RELEASE_PUBLIC_KEYS -ErrorAction SilentlyContinue }
+          .\scripts\build-windows.ps1 --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\scripts\package-windows.ps1 -BuildDirectory target\release -Target $env:TARGET -Version $env:VERSION -OutputDirectory target\package
+      - name: Test the Windows installation script
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\test-install-windows.ps1
+      - name: Install the package
+        run: scripts/test-package.sh install target/package "$TARGET" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: target/package/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  sign:
+    name: Sign
+    if: github.ref_type == 'tag'
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
+    outputs:
+      previous: ${{ steps.site.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zetta-release
+          path: tool
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: package-*
           path: packages
           merge-multiple: true
-
       - name: Sign the release manifest
         env:
           SIGNING_KEY: ${{ secrets.ZETTA_RELEASE_SIGNING_KEY }}
-          PUBLIC_KEYS: ${{ vars.ZETTA_RELEASE_PUBLIC_KEYS }}
         run: |
+          chmod +x tool/zetta-release
           umask 077
           key_file=$(mktemp)
           trap 'rm -f "$key_file"' EXIT
           printf '%s\n' "$SIGNING_KEY" >"$key_file"
-          version=${GITHUB_REF_NAME#v}
-          zetta_release=crates/zetta_release/target/release/zetta-release
-          "$zetta_release" sign \
+          releases="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          tool/zetta-release sign \
             --key "$key_file" --public-keys "$PUBLIC_KEYS" \
-            --version "$version" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
-            --release-notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
-            --output packages/zetta-update.json packages/*.tar.gz
-          "$zetta_release" verify --public-keys "$PUBLIC_KEYS" packages/zetta-update.json
+            --version "$VERSION" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
+            --base-url "$releases/download/$GITHUB_REF_NAME" \
+            --release-notes "$releases/tag/$GITHUB_REF_NAME" \
+            --output zetta-update.json packages/*
+          tool/zetta-release verify --public-keys "$PUBLIC_KEYS" zetta-update.json
+      # Before anything is published, because it refuses a version that is not
+      # newer than the one its channel offers.
+      - name: Assemble the update site
+        id: site
+        run: |
+          scripts/update-site.sh fetch live
+          mkdir site
+          cp resources/update-site/* site/
+          tool/zetta-release site --public-keys "$PUBLIC_KEYS" \
+            --previous live --output site zetta-update.json
+          # The release that installed copies are about to be updated from.
+          previous=
+          if [ -f live/latest.json ]; then
+            case $VERSION in
+              *-*) previous=$(jq -r '.beta.tag // "" | select(contains("-"))' live/latest.json) ;;
+              *) previous=$(jq -r '.stable.tag // .beta.tag // ""' live/latest.json) ;;
+            esac
+          fi
+          echo "previous=$previous" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest
+          path: zetta-update.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: site/
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Create the draft release
+  # Runs no code from the repository.
+  publish:
+    name: Publish
+    needs: [check, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manifest
+          path: dist
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "Zetta ${GITHUB_REF_NAME#v}" --generate-notes \
-            packages/*.tar.gz packages/zetta-update.json
+          prerelease=
+          case $VERSION in *-*) prerelease=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag $prerelease \
+            --title "Zetta $VERSION" --generate-notes
+
+  # Last, so that no installed copy hears of a release it cannot download yet.
+  site:
+    name: Update site
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site
+      - name: Deploy to ShipStatic
+        env:
+          SHIP_TOKEN: ${{ secrets.SHIP_TOKEN }}
+        run: scripts/update-site.sh deploy site
+
+  # Installs the release before this one from GitHub and has it update itself,
+  # the way every installed copy now will.
+  update:
+    name: Update ${{ matrix.target }}
+    if: needs.sign.outputs.previous != ''
+    needs: [check, sign, site]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+          - { runner: windows-2025, target: x86_64-pc-windows-msvc }
+    env:
+      TARGET: ${{ matrix.target }}
+      PREVIOUS: ${{ needs.sign.outputs.previous }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the previous release and update it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$PREVIOUS" --dir previous --pattern "zetta-*$TARGET*"
+          scripts/test-package.sh update previous "$TARGET" "${PREVIOUS#v}" "$VERSION"

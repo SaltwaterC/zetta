@@ -56,6 +56,8 @@ pub struct ConfigurationForm {
     pub terminal_font_family: String,
     pub max_scroll_history_lines: TextField,
     pub mouse_clipboard: bool,
+    #[cfg(self_update)]
+    pub check_for_updates: bool,
     pub inactive_pane_opacity: f32,
     pub compact_mode: bool,
     pub hide_pane_size: bool,
@@ -229,6 +231,8 @@ impl ConfigurationForm {
             terminal_font_family: String::new(),
             max_scroll_history_lines: TextField::default(),
             mouse_clipboard: false,
+            #[cfg(self_update)]
+            check_for_updates: false,
             inactive_pane_opacity: crate::config::DEFAULT_INACTIVE_PANE_OPACITY,
             compact_mode: false,
             hide_pane_size: false,

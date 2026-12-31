@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds a Linux release package: the zetta.app directory a user install
+# Builds the Linux package of a user install: the zetta.app directory a user install
 # lives in, plus the marker that lets `zetta update` replace it.
 #
 #   scripts/package-release.sh BUILD_DIR TARGET VERSION OUTPUT_DIR BINARY...
@@ -8,7 +8,8 @@
 # zetta.app/.zetta-release.json, as plain files and directories owned by root:
 # `zetta update` refuses links and anything outside zetta.app/. Entries are
 # sorted and stamped with SOURCE_DATE_EPOCH (default: the last commit's time),
-# so the same binaries give the same archive.
+# so the same binaries give the same archive. package-deb.sh builds the package
+# for a system installation.
 set -eu
 
 if [ "$#" -lt 5 ]; then
@@ -24,7 +25,7 @@ shift 4
 case "$target" in
 *-linux-*) ;;
 *)
-	echo "$0: $target is not a Linux target; only Linux packages are built so far" >&2
+	echo "$0: $target is not a Linux target; see package-macos.sh for macOS" >&2
 	exit 1
 	;;
 esac
@@ -41,9 +42,7 @@ done
 install -Dm644 resources/linux/Zetta.desktop "$app/share/applications/Zetta.desktop"
 install -Dm644 assets/icons/zetta-terminal-icon-128.png "$app/share/icons/hicolor/128x128/apps/Zetta.png"
 install -Dm644 assets/icons/zetta-terminal-icon-512.png "$app/share/icons/hicolor/512x512/apps/Zetta.png"
-printf '{"layout":1,"channel":"stable","target":"%s","version":"%s"}\n' "$target" "$version" \
-	>"$app/.zetta-release.json"
-chmod 644 "$app/.zetta-release.json"
+sh scripts/write-release-marker.sh "$app/.zetta-release.json" 1 "$target" "$version"
 
 mkdir -p "$output_dir"
 archive="$output_dir/zetta-$version-$target.tar.gz"

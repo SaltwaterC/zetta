@@ -448,16 +448,19 @@ without that feature, so no call site needs a feature predicate:
   `cli_services/servers.rs` resolves configuration for the server proxy.
 - `serial_console.rs`: serial device detection and the serial field model
 - `output_benchmark.rs`: the `zetta benchmark output` workloads and results
-- `auto_update.rs`: `zetta update` (Linux only, `cfg(self_update)`), the
-  command-line half of `docs/auto-update-plan.md`. `auto_update/manifest.rs`
-  owns the release keys this build embeds and the is-this-an-update decision;
-  the manifest format, its hybrid Ed25519 + ML-DSA-87 signatures and the
-  payload checks are `crates/zetta_release`'s, shared with the `zetta-release`
-  tool that signs releases. `auto_update/transport.rs` owns the bounded
-  manifest fetch and hash-checked package download; `auto_update/install.rs`
-  locating a release installation, unpacking a package safely and swapping it
-  in with rollback. `scripts/package-release.sh` and `zetta-release` produce
-  what it reads.
+- `auto_update.rs`: `zetta update` and the background check for a newer
+  release (`cfg(self_update)`: the `self-update` feature on Linux, macOS and
+  Windows). `auto_update/manifest.rs` owns the release keys this build embeds
+  and the is-this-an-update decision; the manifest format, its hybrid Ed25519 +
+  ML-DSA-87 signatures and the payload checks are `crates/zetta_release`'s,
+  shared with the `zetta-release` tool that signs releases and assembles the
+  update site. `auto_update/transport.rs` owns the bounded manifest fetch and
+  hash-checked package download, and `auto_update/install.rs` what an
+  installation is and says about itself. How one is replaced has a module per
+  kind of package: `swap.rs` (a Linux user install or macOS bundle, exchanged as
+  a whole with rollback), `deb.rs` and `setup.rs` (the Windows installer).
+  `auto_update/background.rs` owns the periodic check and what it found, and
+  `banner.rs` the offer in every window. `scripts/package-*` build the packages.
 
 ## Platform and shell integration
 

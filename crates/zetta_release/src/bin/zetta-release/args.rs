@@ -15,6 +15,7 @@ pub(crate) enum Command {
     // Boxed: it is most of the enum's size, and the other variants are small.
     Sign(Box<SignArgs>),
     Verify(VerifyArgs),
+    Site(SiteArgs),
 }
 
 #[derive(Debug)]
@@ -42,6 +43,14 @@ pub(crate) struct SignArgs {
 pub(crate) struct VerifyArgs {
     pub(crate) public_keys: String,
     pub(crate) manifest: PathBuf,
+}
+
+#[derive(Debug)]
+pub(crate) struct SiteArgs {
+    pub(crate) public_keys: String,
+    pub(crate) manifest: PathBuf,
+    pub(crate) previous: PathBuf,
+    pub(crate) output: PathBuf,
 }
 
 /// How long a manifest is accepted after it is signed, unless `--expires-days`
@@ -114,6 +123,7 @@ pub(crate) fn parse(arguments: Vec<String>) -> Result<Command> {
         "keygen" => parse_keygen(words),
         "sign" => parse_sign(words),
         "verify" => parse_verify(words),
+        "site" => parse_site(words),
         other => bail!("unknown command {other:?}; run zetta-release --help"),
     }
 }
@@ -246,6 +256,36 @@ fn parse_verify(mut words: Words) -> Result<Command> {
     }))
 }
 
+fn parse_site(mut words: Words) -> Result<Command> {
+    let (mut public_keys, mut previous, mut output, mut manifest) = (None, None, None, None);
+    while let Some(word) = words.next() {
+        match word {
+            Word::Positional(path) => {
+                set_once(&mut manifest, "MANIFEST", || Ok(PathBuf::from(path)))?;
+            }
+            Word::Option { name, attached } => match name.as_str() {
+                "--help" | "-h" => return Ok(Command::Help(site_help())),
+                "--public-keys" | "-p" => set_once(&mut public_keys, "--public-keys", || {
+                    words.value("--public-keys", attached)
+                })?,
+                "--previous" | "-P" => set_once(&mut previous, "--previous", || {
+                    words.value("--previous", attached).map(PathBuf::from)
+                })?,
+                "--output" | "-o" => set_once(&mut output, "--output", || {
+                    words.value("--output", attached).map(PathBuf::from)
+                })?,
+                other => bail!("site has no option {other}; run zetta-release site --help"),
+            },
+        }
+    }
+    Ok(Command::Site(SiteArgs {
+        public_keys: public_keys.context("site requires --public-keys")?,
+        manifest: manifest.context("site requires a MANIFEST")?,
+        previous: previous.context("site requires --previous")?,
+        output: output.context("site requires --output")?,
+    }))
+}
+
 fn parse_number(value: &str, option: &str) -> Result<u64> {
     value
         .parse()
@@ -275,6 +315,10 @@ pub(crate) fn usage() -> String {
             (
                 "verify",
                 "Check a signed manifest the way `zetta update` does"
+            ),
+            (
+                "site",
+                "Assemble the update site's files around a new manifest"
             ),
             ("help", "Print this help"),
         ])
@@ -307,7 +351,8 @@ fn sign_help() -> String {
          \x20                         --base-url URL --output FILE [OPTIONS] PACKAGE...\n\
          \n\
          Writes the envelope describing PACKAGE..., each named\n\
-         zetta-VERSION-TARGET.tar.gz and downloadable at URL/NAME, signed by the key\n\
+         zetta-VERSION-TARGET followed by .tar.gz, .deb, -setup.exe or .dmg, and\n\
+         downloadable at URL/NAME, signed by the key\n\
          in FILE. That key must be one of LIST, so a key no build trusts signs nothing.\n\
          The result is checked the way `zetta update` will check it before it is kept.\n\
          \n\
@@ -359,6 +404,35 @@ fn verify_help() -> String {
                 "-p, --public-keys LIST",
                 "ZETTA_RELEASE_PUBLIC_KEYS as the release builds were given it"
             ),
+            ("-h, --help", "Print this help"),
+        ])
+    )
+}
+
+fn site_help() -> String {
+    format!(
+        "Usage: zetta-release site --public-keys LIST --previous DIR --output DIR MANIFEST\n\
+         \n\
+         Writes the update site as it should be once MANIFEST is released: each\n\
+         channel's CHANNEL/zetta-update.json, and latest.json describing them. The\n\
+         channels MANIFEST does not replace keep the manifest they have in --previous.\n\
+         A prerelease replaces the beta channel's manifest. Any other release replaces\n\
+         the stable channel's, and the beta channel's unless that is a newer version.\n\
+         \n\
+         MANIFEST is checked the way `zetta update` will check it, and refused if it is\n\
+         not newer than the release it would replace.\n\
+         \n\
+         Options:\n{}\n",
+        format_help_table([
+            (
+                "-p, --public-keys LIST",
+                "ZETTA_RELEASE_PUBLIC_KEYS as the release builds were given it"
+            ),
+            (
+                "-P, --previous DIR",
+                "The site's files now; empty before the first release"
+            ),
+            ("-o, --output DIR", "Where to write the new files"),
             ("-h, --help", "Print this help"),
         ])
     )

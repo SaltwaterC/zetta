@@ -6,14 +6,15 @@
 //! workflow signs with; sharing it is what keeps the workflow's check of a
 //! manifest it has just signed the same as this one. Its signatures are
 //! checked before any of the payload is read, so a URL, size or hash is only
-//! ever taken from a payload a release key signed. A SHA-256 published beside a
+//! ever taken from a payload a release key signed. A hash published beside a
 //! package would catch corruption, not a substituted package; this is what
 //! authenticates it.
 
 use anyhow::{Context as _, Result, ensure};
 use semver::Version;
+use zetta_release::STABLE_CHANNEL;
 pub(super) use zetta_release::{
-    PACKAGE_LAYOUT, Package, Release, STABLE_CHANNEL, TrustedKey, check_download_url,
+    MANIFEST_NAME, Package, PackageFormat, Release, TrustedKey, channel_for, check_download_url,
     format_unix_time,
 };
 
@@ -59,7 +60,11 @@ pub(super) enum Offer<'a> {
     Update(&'a Package),
 }
 
-/// Whether `release` is an update for `installed` built for `target`.
+/// Whether `release` is an update for `installed`, built for `target` and
+/// replaced with packages of `format`.
+///
+/// An installation of a stable release is never offered a prerelease, wherever
+/// the manifest came from; one of a prerelease is offered either.
 ///
 /// `reinstall` accepts a release of the same version, which is how a source
 /// installation is migrated to the release package of the version it runs.
@@ -69,6 +74,7 @@ pub(super) fn offer<'a>(
     release: &'a Release,
     installed: &Installed,
     target: &str,
+    format: PackageFormat,
     reinstall: bool,
 ) -> Result<Offer<'a>> {
     ensure!(
@@ -77,19 +83,27 @@ pub(super) fn offer<'a>(
         release.sequence,
         installed.sequence
     );
+    ensure!(
+        release.channel == STABLE_CHANNEL || channel_for(&installed.version) == release.channel,
+        "{} is a prerelease, which this installation of {} does not follow",
+        release.version,
+        installed.version
+    );
     let ordering = release.version.cmp_precedence(&installed.version);
     if ordering.is_lt() || (ordering.is_eq() && !reinstall) {
         return Ok(Offer::Current);
     }
+    let key = format.manifest_key(target);
     let package = release
         .packages
-        .get(target)
-        .with_context(|| format!("release {} has no package for {target}", release.version))?;
+        .get(&key)
+        .with_context(|| format!("release {} has no package for {key}", release.version))?;
     ensure!(
-        package.layout == PACKAGE_LAYOUT,
-        "release {}'s {target} package uses layout {}; this Zetta activates layout {PACKAGE_LAYOUT}, so install it by hand",
+        package.layout == format.layout(),
+        "release {}'s {key} package uses layout {}; this Zetta activates layout {}, so install it by hand",
         release.version,
-        package.layout
+        package.layout,
+        format.layout()
     );
     Ok(Offer::Update(package))
 }

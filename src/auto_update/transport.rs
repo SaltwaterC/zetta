@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use futures::AsyncReadExt as _;
 use gpui::http_client::{AsyncBody, HttpClient, http::header::CONTENT_LENGTH};
 use reqwest_client::ReqwestClient;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha512};
 
 use super::manifest::{Package, check_download_url};
 
@@ -53,7 +53,7 @@ pub(super) async fn fetch(http: &dyn HttpClient, url: &str, limit: u64) -> Resul
     Ok(bytes)
 }
 
-/// Streams `package` into `destination`, checking its size and SHA-256 as it
+/// Streams `package` into `destination`, checking its size and SHA-512 as it
 /// arrives. `progress` is told the bytes received so far.
 pub(super) async fn download(
     http: &dyn HttpClient,
@@ -64,7 +64,7 @@ pub(super) async fn download(
     let mut body = open(http, &package.url, Some(package.size)).await?;
     let mut file =
         File::create(destination).with_context(|| format!("creating {}", destination.display()))?;
-    let mut hasher = Sha256::new();
+    let mut hasher = Sha512::new();
     let mut received = 0u64;
     let mut chunk = vec![0; CHUNK_BYTES];
     loop {
@@ -100,10 +100,10 @@ pub(super) async fn download(
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     ensure!(
-        actual.eq_ignore_ascii_case(&package.sha256),
-        "{}'s SHA-256 is {actual}, not the {} the manifest gives",
+        actual.eq_ignore_ascii_case(&package.sha512),
+        "{}'s SHA-512 is {actual}, not the {} the manifest gives",
         package.url,
-        package.sha256
+        package.sha512
     );
     file.sync_all()
         .with_context(|| format!("flushing {}", destination.display()))?;
