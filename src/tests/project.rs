@@ -118,14 +118,25 @@ fn registry_round_trips_and_uses_the_deepest_ancestor() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn registry_matching_resolves_symlinked_query_paths() {
     let temporary = tempfile::tempdir().unwrap();
     let real = temporary.path().join("real");
     let link = temporary.path().join("link");
     fs::create_dir_all(real.join("src")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&real, &link).unwrap();
+    // A junction, because a symlink needs a privilege.
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &real])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 
     let mut registry = ProjectRegistry::empty();
     registry.add(&real).unwrap();

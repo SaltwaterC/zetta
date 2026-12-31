@@ -595,33 +595,31 @@ pub(crate) fn is_wsl_unc_path(path: &Path) -> bool {
 }
 
 pub(crate) fn path_is_within(path: &Path, root: &Path) -> bool {
-    if cfg!(windows) {
-        let path = path_identity(path);
-        let root = path_identity(root);
-        path == root
-            || path
-                .strip_prefix(&root)
-                .is_some_and(|suffix| suffix.starts_with(['/', '\\']))
-    } else {
-        // Registry roots are canonical, so a query path that did not come
-        // from the app (a CLI argument, or a pane whose working directory was
-        // resolved through a symlink like macOS `/var` -> `/private/var`)
-        // needs canonicalizing before a lexical prefix match means anything.
-        // Paths that cannot be canonicalized (deleted directories, WSL UNC
-        // paths) stay lexical.
-        path.starts_with(root) || fs::canonicalize(path).is_ok_and(|path| path.starts_with(root))
-    }
+    // Registry roots are canonical, so a query path that did not come from the
+    // app (a CLI argument, or a pane whose working directory was resolved
+    // through a symlink like macOS `/var` -> `/private/var`, or a Windows
+    // junction or `RUNNER~1` short name) needs canonicalizing before a lexical
+    // prefix match means anything. Paths that cannot be canonicalized (deleted
+    // directories) stay lexical, and so do WSL's, where asking would start a
+    // stopped distribution.
+    path_is_within_lexically(path, root)
+        || (!is_wsl_unc_path(path)
+            && fs::canonicalize(path).is_ok_and(|path| path_is_within_lexically(&path, root)))
 }
 
 /// [`path_is_within`] without the canonicalizing retry, so it never touches
 /// the filesystem. Correct for paths already spelled the same way as `root`;
 /// a symlinked spelling simply does not match.
 pub(crate) fn path_is_within_lexically(path: &Path, root: &Path) -> bool {
-    if cfg!(windows) {
-        path_is_within(path, root)
-    } else {
-        path.starts_with(root)
+    if !cfg!(windows) {
+        return path.starts_with(root);
     }
+    let path = path_identity(path);
+    let root = path_identity(root);
+    path == root
+        || path
+            .strip_prefix(&root)
+            .is_some_and(|suffix| suffix.starts_with(['/', '\\']))
 }
 
 pub(crate) fn paths_equal(left: &Path, right: &Path) -> bool {
