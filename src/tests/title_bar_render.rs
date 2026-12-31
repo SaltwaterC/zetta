@@ -41,38 +41,54 @@ fn compact_new_tab_button_removes_the_left_gap_without_changing_its_footprint() 
 
 #[test]
 fn title_bar_controls_hide_labels_before_they_crowd_the_window() {
+    let none = OptionalTitleBarControls::default();
+    let reconnect = OptionalTitleBarControls {
+        reconnect: true,
+        ..none
+    };
+    let every = OptionalTitleBarControls {
+        keep_running: true,
+        reconnect: true,
+        pane_size: true,
+        update: true,
+    };
+    for (controls, min_width) in [(none, 720.), (reconnect, 800.), (every, 1030.)] {
+        let labelled = |width| title_bar_shows_control_labels(px(width), controls, false, false);
+        assert!(labelled(min_width));
+        assert!(!labelled(min_width - 1.));
+    }
+    // Turned off, however wide the window is.
     assert!(!title_bar_shows_control_labels(
-        px(719.),
-        false,
-        false,
-        false
-    ));
-    assert!(title_bar_shows_control_labels(
-        px(720.),
-        false,
-        false,
-        false
-    ));
-    assert!(!title_bar_shows_control_labels(
-        px(799.),
-        true,
-        false,
-        false
-    ));
-    assert!(title_bar_shows_control_labels(px(800.), true, false, false));
-    assert!(!title_bar_shows_control_labels(
-        px(1000.),
-        false,
+        px(4000.),
+        none,
         true,
         false
     ));
 }
 
+#[cfg(self_update)]
+#[test]
+fn the_update_offer_is_the_last_control_to_be_labelled() {
+    let controls = OptionalTitleBarControls {
+        update: true,
+        ..Default::default()
+    };
+    let min_width = controls.labels_min_width();
+    assert!(title_bar_shows_control_labels(
+        min_width, controls, false, false
+    ));
+    assert!(!title_bar_shows_update_label(min_width, controls, true));
+    let min_width = min_width + TITLE_BAR_UPDATE_LABEL_WIDTH;
+    assert!(title_bar_shows_update_label(min_width, controls, true));
+    // Compact mode, or labels turned off.
+    assert!(!title_bar_shows_update_label(px(4000.), controls, false));
+}
+
 #[test]
 fn compact_mode_hides_labels_and_regular_title_bar_buttons() {
     assert!(!title_bar_shows_control_labels(
-        px(1000.),
-        true,
+        px(4000.),
+        OptionalTitleBarControls::default(),
         false,
         true
     ));
@@ -361,6 +377,14 @@ impl Render for TitleBarLayoutHarness {
             silent_mode: false,
             system_silent: false,
             focus_status_access: FocusStatusAccess::Unknown,
+            update_control: Some(
+                div()
+                    .h_full()
+                    .w(px(50.))
+                    .flex_none()
+                    .debug_selector(|| "title-bar-test-update".to_owned())
+                    .into_any_element(),
+            ),
             active_pane_size: None,
         };
         let title_bar = self
@@ -424,6 +448,13 @@ fn assert_title_bar_layout(compact_mode: bool, cx: &mut gpui::TestAppContext) {
     assert!(
         right_edge(left) <= middle.origin.x && right_edge(middle) <= right.origin.x,
         "the flexible middle area should remain between the left and right controls"
+    );
+    let update = cx
+        .debug_bounds("title-bar-test-update")
+        .expect("the update control should be laid out");
+    assert!(
+        right_edge(middle) <= update.origin.x && right_edge(update) <= right.origin.x,
+        "the update control should take its room from the middle, not from the controls"
     );
 }
 

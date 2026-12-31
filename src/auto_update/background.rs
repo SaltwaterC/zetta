@@ -3,8 +3,8 @@
 //! One check soon after startup and one every few hours, for release
 //! installations of builds that carry signing keys, unless `check_for_updates`
 //! is off. A check only reads the signed manifest; it downloads and changes
-//! nothing. What it finds is process state that every window's banner shows
-//! (see [`super::banner`]), until it is dismissed or installed.
+//! nothing. What it finds is process state that every window's title bar
+//! shows (see [`super::title_bar`]), until it is dismissed or installed.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -61,7 +61,7 @@ pub(crate) fn start_update_checks(cx: &mut App) {
             match cx.background_spawn(async move { check(checked) }).await {
                 Ok(offered) => cx.update(|cx| set_offered(offered, cx)),
                 // Being offline is the usual reason, and the next check is not
-                // far off, so this is not worth a banner.
+                // far off, so this is not worth showing.
                 Err(error) => log::warn!("could not check for a newer release: {error:#}"),
             }
         }
@@ -69,7 +69,7 @@ pub(crate) fn start_update_checks(cx: &mut App) {
     .detach();
 }
 
-/// The version to offer in a banner, if there is one the user has not
+/// The version to offer, if there is one the user has not
 /// dismissed.
 pub(crate) fn available_update(cx: &App) -> Option<Version> {
     if !checks_enabled(cx) {

@@ -51,6 +51,8 @@ use std::rc::Rc;
 mod arg_parsing;
 mod cli_help;
 mod cli_modes;
+#[cfg(linux_like)]
+mod display;
 mod http_client;
 mod keybindings;
 #[cfg(target_os = "macos")]
@@ -465,6 +467,9 @@ fn launch_gui(
             args.profile_duration,
         );
     }
+    // After the workload above, which draws in a terminal and needs no window.
+    #[cfg(linux_like)]
+    display::require_display()?;
     let report_status: PerformanceReportStatus = Arc::new(Mutex::new(None));
     #[cfg(windows)]
     let (application, launch) = preparation::prepare_in_parallel(

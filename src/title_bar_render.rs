@@ -21,8 +21,13 @@ pub(crate) const PINNED_TAB_WIDTH: Pixels = px(76.);
 // Matches the new-tab button's own footprint (ml_1 + a 32px button + mr_2), so a
 // trigger reserved at the edge of the tab bar takes up the same visual space.
 pub(crate) const TAB_OVERFLOW_TRIGGER_WIDTH: Pixels = px(44.);
-pub(crate) const TITLE_BAR_CONTROL_LABEL_MIN_WIDTH: Pixels = px(720.);
-pub(crate) const TITLE_BAR_RECONNECT_LABEL_MIN_WIDTH: Pixels = px(800.);
+/// The narrowest window whose title bar has room for every control's label,
+/// when it shows only the controls it always does.
+const TITLE_BAR_LABELS_MIN_WIDTH: Pixels = px(720.);
+/// How much wider the window has to be for the update offer to be labelled
+/// too. It is the last label to appear, so that it never costs another its own.
+#[cfg(self_update)]
+const TITLE_BAR_UPDATE_LABEL_WIDTH: Pixels = px(50.);
 // Compact mode always keeps at least this much of the tab bar draggable, even
 // when tabs grow to fill the rest of it, so the window stays movable from there.
 pub(crate) const COMPACT_DRAG_AREA_MIN_WIDTH: Pixels = px(60.);
@@ -99,20 +104,54 @@ pub(crate) fn title_bar_chrome_height(
     }
 }
 
+/// The title bar's controls that come and go, each of which takes room from
+/// the labels of the others.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OptionalTitleBarControls {
+    pub(crate) keep_running: bool,
+    pub(crate) reconnect: bool,
+    pub(crate) pane_size: bool,
+    pub(crate) update: bool,
+}
+
+impl OptionalTitleBarControls {
+    /// The narrowest window with room for the labels beside these. Any narrower
+    /// and the row overflows, which cuts off its first control.
+    fn labels_min_width(self) -> Pixels {
+        [
+            (self.keep_running, px(100.)),
+            (self.reconnect, px(80.)),
+            (self.pane_size, px(70.)),
+            // Without its own label; see `TITLE_BAR_UPDATE_LABEL_WIDTH`.
+            (self.update, px(60.)),
+        ]
+        .into_iter()
+        .filter(|(shown, _)| *shown)
+        .fold(TITLE_BAR_LABELS_MIN_WIDTH, |width, (_, extra)| {
+            width + extra
+        })
+    }
+}
+
 pub(crate) fn title_bar_shows_control_labels(
     viewport_width: Pixels,
-    has_reconnect_control: bool,
+    controls: OptionalTitleBarControls,
     hide_labels: bool,
     compact_mode: bool,
 ) -> bool {
-    !compact_mode
-        && !hide_labels
-        && viewport_width
-            >= if has_reconnect_control {
-                TITLE_BAR_RECONNECT_LABEL_MIN_WIDTH
-            } else {
-                TITLE_BAR_CONTROL_LABEL_MIN_WIDTH
-            }
+    !compact_mode && !hide_labels && viewport_width >= controls.labels_min_width()
+}
+
+/// Whether the update offer is labelled as well; `controls_labelled` is
+/// [`title_bar_shows_control_labels`].
+#[cfg(self_update)]
+fn title_bar_shows_update_label(
+    viewport_width: Pixels,
+    controls: OptionalTitleBarControls,
+    controls_labelled: bool,
+) -> bool {
+    controls_labelled
+        && viewport_width >= controls.labels_min_width() + TITLE_BAR_UPDATE_LABEL_WIDTH
 }
 
 pub(crate) fn title_bar_buttons_visible(compact_mode: bool, hide_buttons: bool) -> bool {
@@ -275,6 +314,9 @@ pub(crate) struct TitleBarLayout {
     pub(crate) silent_mode: bool,
     pub(crate) system_silent: bool,
     pub(crate) focus_status_access: FocusStatusAccess,
+    /// The offer of a newer release, left of the pane size and the trailing
+    /// group: the flexible middle gives up the room, so nothing else moves.
+    pub(crate) update_control: Option<AnyElement>,
     pub(crate) active_pane_size: Option<String>,
 }
 
@@ -391,12 +433,15 @@ impl Zetta {
             show_title_bar_buttons,
             reconnect_control,
             right_title_bar_controls,
+            update_control,
         } = self.title_bar_session_controls(TitleBarSessionInputs {
             window,
             compact_mode,
             background_sessions: background_sessions.clone(),
             right_window_controls,
             handle,
+            #[cfg(self_update)]
+            cx,
         });
         let title_bar = self.render_title_bar(
             TitleBarLayout {
@@ -447,6 +492,7 @@ impl Zetta {
                 silent_mode: silent_mode_state.effective(),
                 system_silent: silent_mode_state.system_active(),
                 focus_status_access,
+                update_control,
                 active_pane_size,
             },
             cx,
@@ -472,6 +518,7 @@ impl Zetta {
             &mut layout.right_title_bar_controls,
             div().into_any_element(),
         );
+        let update_control = layout.update_control.take();
         let active_pane_size = layout.active_pane_size.take();
         let title_bar_height = layout.title_bar_height;
         let title_bar_background = layout.title_bar_background;
@@ -539,6 +586,7 @@ impl Zetta {
                         .debug_selector(|| "title-bar-middle".to_owned()),
                 )
             })
+            .children(update_control)
             .when_some(active_pane_size, |title_bar, active_pane_size| {
                 title_bar.child(
                     div().flex_none().px_2().child(

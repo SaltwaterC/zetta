@@ -284,6 +284,18 @@ pub(super) fn record_sequence(path: &Path, sequence: u64) -> Result<()> {
         .with_context(|| format!("writing {}", path.display()))
 }
 
+/// What a program that failed printed to standard error, to follow its status.
+/// The start of it: that is where a missing library is named.
+fn printed_errors(stderr: &[u8]) -> String {
+    const LINES: usize = 5;
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .take(LINES)
+        .map(|line| format!("\n  {}", line.trim_end()))
+        .collect()
+}
+
 /// Runs the installed `zetta --version` and checks it reports `version`: the new
 /// generation has to start, not merely exist.
 pub(super) fn verify_version(root: &Path, version: &Version) -> Result<()> {
@@ -292,7 +304,7 @@ pub(super) fn verify_version(root: &Path, version: &Version) -> Result<()> {
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("starting {}", zetta.display()))?;
     let started = Instant::now();
@@ -307,9 +319,10 @@ pub(super) fn verify_version(root: &Path, version: &Version) -> Result<()> {
     let output = child.wait_with_output()?;
     ensure!(
         output.status.success(),
-        "{} --version failed: {}",
+        "{} --version failed: {}{}",
         zetta.display(),
-        output.status
+        output.status,
+        printed_errors(&output.stderr)
     );
     let reported = String::from_utf8_lossy(&output.stdout);
     let first_line = reported.lines().next().unwrap_or_default();

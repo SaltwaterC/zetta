@@ -10,15 +10,19 @@ pub(super) struct TitleBarSessionInputs<'a> {
     pub(super) background_sessions: Arc<[(u64, u64, String, String)]>,
     pub(super) right_window_controls: AnyElement,
     pub(super) handle: &'a WeakEntity<Zetta>,
+    #[cfg(self_update)]
+    pub(super) cx: &'a App,
 }
 
 /// The session-related half of the title bar: whether its controls carry labels
-/// at this width, and the reconnect control's two possible placements.
+/// at this width, the reconnect control's two possible placements, and the
+/// offer of a newer release, whose label gives way to theirs.
 pub(super) struct TitleBarSessionControls {
     pub(super) show_title_bar_control_labels: bool,
     pub(super) show_title_bar_buttons: bool,
     pub(super) reconnect_control: Option<AnyElement>,
     pub(super) right_title_bar_controls: AnyElement,
+    pub(super) update_control: Option<AnyElement>,
 }
 
 /// The Broadcast toggle, whose tooltip explains what typing into a broadcast
@@ -149,16 +153,29 @@ impl Zetta {
             background_sessions,
             right_window_controls,
             handle,
+            #[cfg(self_update)]
+            cx,
         } = inputs;
         let background_session_count = background_sessions.len();
+        let show_title_bar_buttons =
+            title_bar_buttons_visible(compact_mode, self.launch_config.hide_title_bar_buttons);
+        #[cfg(self_update)]
+        let update_offered = crate::auto_update::available_update(cx).is_some();
+        #[cfg(not(self_update))]
+        let update_offered = false;
+        let viewport_width = window.viewport_size().width;
+        let optional_controls = OptionalTitleBarControls {
+            keep_running: title_bar_keep_running_visible(self.no_mux, show_title_bar_buttons),
+            reconnect: background_session_count > 0,
+            pane_size: title_bar_pane_size_visible(compact_mode, self.launch_config.hide_pane_size),
+            update: update_offered,
+        };
         let show_title_bar_control_labels = title_bar_shows_control_labels(
-            window.viewport_size().width,
-            background_session_count > 0,
+            viewport_width,
+            optional_controls,
             self.launch_config.hide_title_bar_labels,
             compact_mode,
         );
-        let show_title_bar_buttons =
-            title_bar_buttons_visible(compact_mode, self.launch_config.hide_title_bar_buttons);
         let reconnect_control =
             (show_title_bar_buttons && background_session_count > 0).then(|| {
                 self.render_reconnect_control(
@@ -205,11 +222,25 @@ impl Zetta {
             .child(right_window_controls)
             .into_any_element();
 
+        #[cfg(self_update)]
+        let update_control = Self::render_update_control(
+            title_bar_shows_update_label(
+                viewport_width,
+                optional_controls,
+                show_title_bar_control_labels,
+            ),
+            handle,
+            cx,
+        );
+        #[cfg(not(self_update))]
+        let update_control = None;
+
         TitleBarSessionControls {
             show_title_bar_control_labels,
             show_title_bar_buttons,
             reconnect_control,
             right_title_bar_controls,
+            update_control,
         }
     }
 

@@ -82,3 +82,23 @@ fn the_recorded_sequence_is_read_back() {
     record_sequence(&installation.state_path().unwrap(), 42).unwrap();
     assert_eq!(Installation::at(installation.root).unwrap().sequence, 42);
 }
+
+/// A release that needs a library this system lacks fails in the loader, whose
+/// message is the only thing that names the library.
+#[cfg(unix)]
+#[test]
+fn a_release_that_does_not_start_says_why() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let zetta = root.path().join(ZETTA);
+    fs::create_dir_all(zetta.parent().unwrap()).unwrap();
+    fs::write(
+        &zetta,
+        "#!/bin/sh\necho 'zetta: error while loading shared libraries: libxcb.so.1' >&2\nexit 127\n",
+    )
+    .unwrap();
+    fs::set_permissions(&zetta, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = verify_version(root.path(), &Version::new(0, 2, 0)).unwrap_err();
+    assert!(error.to_string().contains("libxcb.so.1"), "{error}");
+}

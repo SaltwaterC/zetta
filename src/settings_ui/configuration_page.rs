@@ -238,7 +238,7 @@ impl ConfigSetting {
             Self::TftpServerPort => "The UDP port the TFTP server listens on",
             #[cfg(self_update)]
             Self::CheckForUpdates => {
-                "Look for a newer release every few hours and offer it in a banner; nothing is \
+                "Look for a newer release every few hours and offer it in the title bar; nothing is \
                  installed until you choose to. Only for installations from a release package"
             }
         }

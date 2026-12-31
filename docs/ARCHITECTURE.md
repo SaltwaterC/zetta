@@ -40,7 +40,8 @@ layering rule: every module named here is a sibling under `src/`.
   variant), `startup/process_control_loop.rs` (the event loop that applies
   `ProcessControlCommand`s, one handler per command),
   `startup/keybindings.rs` (keybinding constants/constructors and macOS
-  native menu construction), `startup/window.rs` (opening, tracking and
+  native menu construction), `startup/display.rs` (refusing to start without a
+  Linux display server), `startup/window.rs` (opening, tracking and
   closing this process's windows, and the quit policy that follows the last
   close), `startup/watchers.rs` (the configuration/keymap and session-catalog
   pollers, which read only when a file's stamp changes),
@@ -460,7 +461,7 @@ without that feature, so no call site needs a feature predicate:
   kind of package: `swap.rs` (a Linux user install or macOS bundle, exchanged as
   a whole with rollback), `deb.rs` and `setup.rs` (the Windows installer).
   `auto_update/background.rs` owns the periodic check and what it found, and
-  `banner.rs` the offer in every window. `scripts/package-*` build the packages.
+  `title_bar.rs` the offer in every window. `scripts/package-*` build the packages.
 
 ## Platform and shell integration
 

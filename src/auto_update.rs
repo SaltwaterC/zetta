@@ -14,14 +14,13 @@
 //! the manifest gives.
 //!
 //! [`background`] only looks. Installing is always `zetta update`, run by hand
-//! or from the banner's button in a tab where its output, and a password
+//! or from the title bar's button in a tab where its output, and a password
 //! prompt, have somewhere to go.
 //!
 //! All of it is behind the `self-update` feature, for builds that are updated
 //! some other way.
 
 mod background;
-mod banner;
 #[cfg(target_os = "linux")]
 mod deb;
 mod install;
@@ -30,6 +29,7 @@ mod manifest;
 mod setup;
 #[cfg(unix)]
 mod swap;
+mod title_bar;
 mod transport;
 
 #[cfg(unix)]
@@ -44,7 +44,7 @@ use anyhow::{Context as _, Result, bail};
 use semver::Version;
 use zetta_cli_help::{format_help_table, set_flag};
 
-pub(crate) use background::start_update_checks;
+pub(crate) use background::{available_update, start_update_checks};
 use install::Installation;
 use manifest::{Installed, Offer, Package, Release};
 use transport::{MAX_MANIFEST_BYTES, ProgressLine};
@@ -69,7 +69,7 @@ pub(crate) struct UpdateCommand {
 
 pub(crate) fn update_help() -> String {
     format!(
-        "Update Zetta to the newest release\n\nUsage: zetta update [OPTIONS]\n\nOptions:\n{}\n\nWhat the newest release is comes from {UPDATE_SITE}, and its\npackages from {RELEASES_URL}.\nA prerelease (a beta) is updated to newer prereleases and to the release they\nlead to; any other version only to releases.\n\nA release is checked against the signing keys built into Zetta before anything\nis downloaded, and its package against the size and SHA-512 the release signs.\n{}\nOpen windows keep running the old version until they are reopened.\n\nOnly installations made from a release package are updated. An installation\nmade with `make install` is left alone unless --migrate is given.\n\nZetta also looks for a newer release while it runs, and offers it in a banner.\nSet \"check_for_updates\" to false in config.json to turn that off; this command\nstill works.\n\nSet {MANIFEST_URL_VARIABLE} to read the release manifest from another URL (HTTPS,\nor HTTP on this machine), to try a release before publishing it.",
+        "Update Zetta to the newest release\n\nUsage: zetta update [OPTIONS]\n\nOptions:\n{}\n\nWhat the newest release is comes from {UPDATE_SITE}, and its\npackages from {RELEASES_URL}.\nA prerelease (a beta) is updated to newer prereleases and to the release they\nlead to; any other version only to releases.\n\nA release is checked against the signing keys built into Zetta before anything\nis downloaded, and its package against the size and SHA-512 the release signs.\n{}\nOpen windows keep running the old version until they are reopened.\n\nOnly installations made from a release package are updated. An installation\nmade with `make install` is left alone unless --migrate is given.\n\nZetta also looks for a newer release while it runs, and offers it in the title\nbar. Set \"check_for_updates\" to false in config.json to turn that off;\nthis command still works.\n\nSet {MANIFEST_URL_VARIABLE} to read the release manifest from another URL (HTTPS,\nor HTTP on this machine), to try a release before publishing it.",
         format_help_table([
             (
                 "-c, --check",

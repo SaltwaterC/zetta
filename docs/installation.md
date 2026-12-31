@@ -66,9 +66,11 @@ zetta update --check   # is there a newer version?
 zetta update           # install it
 ```
 
-Zetta also checks shortly after it starts and every six hours, and shows a banner
-when there is an update. Nothing is downloaded until you choose **Update**. To
-stop the checks, turn off **Check for updates** in Settings.
+Zetta also checks shortly after it starts and every six hours, and shows an
+**Update** button in the title bar when there is one. In compact mode and in
+narrow windows it is only an icon. Nothing is downloaded until you click it; the
+**×** beside it hides it until Zetta restarts. To stop the checks, turn off
+**Check for updates** in Settings.
 
 - A beta updates to newer betas, and to the release they lead to. A stable
   version only updates to stable versions.
