@@ -6,6 +6,8 @@ input-source and menu behavior without modifying the upstream submodule.
 
 Retain these Zetta changes when synchronizing:
 
+- implement AccessKit selectors directly on GPUIView so closing a window leaves
+  AppKit's `nextResponder` observers intact until AppKit removes them;
 - tolerate input-source agent restarts and missing keyboard-layout data;
 - gate AppKit text-input contexts while the application or input source is
   inactive, avoiding stale-context recursion and use-after-free paths. A

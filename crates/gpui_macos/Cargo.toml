@@ -28,6 +28,8 @@ gpui = { path = "../gpui", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }
 accesskit_macos = "0.26.0"
+# Adapter::hit_test takes this version's NSPoint.
+accesskit_foundation = { package = "objc2-foundation", version = "0.2", features = ["NSGeometry"], default-features = false }
 anyhow = "1.0.86"
 block2 = "0.6"
 cocoa = "=0.26.0"

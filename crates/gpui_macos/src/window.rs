@@ -164,6 +164,18 @@ unsafe fn build_classes() {
             decl.add_ivar::<*mut c_void>(INPUT_CONTEXT_GATE_IVAR);
             decl.add_ivar::<id>(TEXT_INPUT_CONTEXT_IVAR);
             decl.add_ivar::<BOOL>(TEXT_INPUT_CONTEXT_CREATING_IVAR);
+            decl.add_method(
+                sel!(accessibilityChildren),
+                accessibility_children as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityFocusedUIElement),
+                accessibility_focus as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityHitTest:),
+                accessibility_hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id,
+            );
             decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(&Object, Sel));
 
             decl.add_method(
@@ -748,7 +760,7 @@ struct MacWindowState {
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
-    accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
+    accesskit_adapter: Option<ViewAccessibility>,
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<id>,
 }
@@ -1426,14 +1438,6 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
-        // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
-        // window's content view, and that content view keeps the `GPUIView` it
-        // hosts alive. Together with the `Arc<Mutex<MacWindowState>>` parked in
-        // both views' `windowState` ivar, that forms
-        // `MacWindowState -> adapter -> content view -> GPUIView -> MacWindowState`,
-        // a cycle the delegate/`frame_source` teardown below cannot break. Drop
-        // the adapter here so the native view, its `CAMetalLayer` and the
-        // renderer's command queue are actually released with the window.
         drop(this.accesskit_adapter.take());
         this.renderer.destroy();
         let window = this.native_window;
@@ -2432,15 +2436,19 @@ impl PlatformWindow for MacWindow {
         };
         let action_handler = A11yActionHandler(callbacks.action);
 
+        // SAFETY: GPUI initializes accessibility on the main thread while the
+        // window owns this GPUIView. Adapter keeps only a weak view reference.
         let adapter = unsafe {
-            accesskit_macos::SubclassingAdapter::for_window(
-                lock.native_window as *mut c_void,
-                activation_handler,
+            accesskit_macos::Adapter::new(
+                lock.native_view.as_ptr().cast(),
+                lock.native_window.isKeyWindow() == YES,
                 action_handler,
             )
         };
-
-        lock.accesskit_adapter = Some(adapter);
+        lock.accesskit_adapter = Some(ViewAccessibility {
+            adapter,
+            activation_handler,
+        });
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
@@ -2448,7 +2456,7 @@ impl PlatformWindow for MacWindow {
             let mut lock = self.0.lock();
             lock.accesskit_adapter
                 .as_mut()
-                .and_then(|adapter| adapter.update_if_active(|| tree_update))
+                .and_then(|view| view.adapter.update_if_active(|| tree_update))
         };
         if let Some(events) = events {
             events.raise();
@@ -2458,6 +2466,45 @@ impl PlatformWindow for MacWindow {
     fn a11y_update_window_bounds(&self) {
         // macOS handles window bounds tracking automatically via NSAccessibility.
     }
+}
+
+// Implement the selectors on GPUIView itself. SubclassingAdapter restores the
+// content view's original class on drop, stripping AppKit's KVO subclass while
+// the Touch Bar finder is still observing nextResponder during window close.
+struct ViewAccessibility {
+    adapter: accesskit_macos::Adapter,
+    activation_handler: A11yActivationHandler,
+}
+
+fn query_accessibility(view: &Object, query: impl FnOnce(&mut ViewAccessibility) -> id) -> id {
+    // SAFETY: These selectors are installed only on GPUIView. Its windowState
+    // ivar is zero until initialized and owns an Arc until view deallocation.
+    let state = unsafe {
+        let raw: *mut c_void = *view.get_ivar(WINDOW_STATE_IVAR);
+        raw.cast::<Mutex<MacWindowState>>().as_ref()
+    };
+    // AppKit may synchronously query accessibility during a window operation.
+    let Some(mut state) = state.and_then(Mutex::try_lock) else {
+        return nil;
+    };
+    state.accesskit_adapter.as_mut().map_or(nil, query)
+}
+
+extern "C" fn accessibility_children(view: &Object, _: Sel) -> id {
+    query_accessibility(view, |a| {
+        a.adapter.view_children(&mut a.activation_handler).cast()
+    })
+}
+
+extern "C" fn accessibility_focus(view: &Object, _: Sel) -> id {
+    query_accessibility(view, |a| a.adapter.focus(&mut a.activation_handler).cast())
+}
+
+extern "C" fn accessibility_hit_test(view: &Object, _: Sel, point: NSPoint) -> id {
+    let point = accesskit_foundation::NSPoint::new(point.x, point.y);
+    query_accessibility(view, |a| {
+        a.adapter.hit_test(point, &mut a.activation_handler).cast()
+    })
 }
 
 struct A11yActivationHandler {
@@ -2634,6 +2681,9 @@ extern "C" fn invalidate_text_input_context_character_coordinates(this: &Object,
 unsafe fn drop_window_state(object: &Object) {
     unsafe {
         let raw: *mut c_void = *object.get_ivar(WINDOW_STATE_IVAR);
+        // AppKit can still query the view during superclass deallocation.
+        let object = object as *const Object as *mut Object;
+        (*object).set_ivar(WINDOW_STATE_IVAR, ptr::null_mut::<c_void>());
         Arc::from_raw(raw as *mut Mutex<MacWindowState>);
     }
 }
@@ -3389,7 +3439,7 @@ extern "C" fn window_did_change_key_status(this: &Object, selector: Sel, _: id) 
         let mut lock = window_state.lock();
         lock.accesskit_adapter
             .as_mut()
-            .and_then(|adapter| adapter.update_view_focus_state(is_active))
+            .and_then(|view| view.adapter.update_view_focus_state(is_active))
     };
     if let Some(events) = a11y_events {
         events.raise();
@@ -4169,6 +4219,23 @@ extern "C" fn toggle_tab_bar(this: &Object, _sel: Sel, _id: id) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpui_view_owns_accessibility_methods_before_any_window_opens() {
+        // Inherited NSView stubs also respond to these selectors. Check the methods
+        // declared on GPUIView so a return to runtime subclassing fails this test.
+        let methods = class!(GPUIView).instance_methods();
+        for selector in [
+            "accessibilityChildren",
+            "accessibilityFocusedUIElement",
+            "accessibilityHitTest:",
+        ] {
+            assert!(
+                methods.iter().any(|m| m.name().name() == selector),
+                "{selector}"
+            );
+        }
+    }
 
     #[test]
     fn display_id_for_screen_returns_none_for_null_screen() {
